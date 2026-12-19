@@ -161,10 +161,10 @@ kapalı, dhcpcd çıkış kancası (operatör DNS'i) ve ppp ip-up kancası (yeni
 testleri 453/453 ve sahte operatörle cihazda (`scripts/pppoe-deneme.sh`, ağ ad alanlarında) 19/19 PASS; merkez testleri 22/22 dosya (merkez son
 düzeltmelerde değişmedi); gerçek PPPoE hattında denenmedi. Sırada: Visavis'in 0.4.18'e geçmesi, sonra ilk PPPoE'li müşteride canlı kabul.
 Servis parolasının 5 dk'da inmesi için merkez ve cihaz ikisi de ≥ 0.4.17 olmalı (eski merkezde parola günlük eşitlemeyle gelir).
-**"Şimdi güncelle" hatası (merkez; 2026-12-19'da kodda düzeltildi, dal `simdi-guncelle-duzeltme`; canlı merkeze henüz kurulmadı):** istek, istenen
+**"Şimdi güncelle" hatası (merkez; PR #49 ile düzeltildi, 2026-12-19 20:22'den beri canlı merkezde, `09be6c2`; geri dönüş `20261219-202224`):** istek, istenen
 sürümün değil HERHANGİ bir güncelleme sonucunun zamanıyla tüketiliyordu; önceki kurulumun 10 dk denetimi sürerken basılırsa denetimin sonucu
 isteği siliyordu (2026-10-24'te 0.4.15 denetimi 0.4.18 isteğini sildi). Artık yalnızca istenen sürümün sonucu tüketir (`merkez/src/api.rs` `saglik`;
-test `hemen_bayragi_baska_surumun_sonucuyla_tukenmez`). Merkez kurulana kadar: denetim bitince yeniden basmak gerekir. Sürümler'deki hedef
+test `hemen_bayragi_baska_surumun_sonucuyla_tukenmez`). Sürümler'deki hedef
 listesinde en yeni sürüm en üstte.
 **Yönetim sol menü (2026-10-24, kullanıcı kararı; yalnızca merkez):** menü solda ve gruplu: Müşteriler (Müşteri listesi, Yeni
 müşteri, Bekleyen cihazlar) · Kayıtlar (Hareketler, Eski arşivler) · Ayarlar (Engel listeleri, SMS ayarları, Uyarı ayarları,

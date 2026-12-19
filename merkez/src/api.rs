@@ -549,7 +549,9 @@ impl Api {
             self.veri.saglik_kaydet(c.id, &r)?;
             if let Some(g) = r.get("guncelleme").filter(|g| !g.is_null()) {
                 let zaman = g["zaman"].as_u64().unwrap_or(0) as f64;
-                if zaman > self.musteri(c.musteri)?.guncelleme_hemen {
+                let m = self.musteri(c.musteri)?;
+                // yalnızca istenen sürümün sonucu: önceki kurulumun süren denetimi bitince yeni isteği silmesin
+                if zaman > m.guncelleme_hemen && g["surum"].as_str() == Some(m.guncelleme_hemen_surum.as_str()) {
                     self.veri.guncelleme_hemen_koy(c.musteri, 0.0, "")?; // "hemen" isteği bu denemeyle tüketildi
                 }
                 if Some(g) != onceki.as_ref() {

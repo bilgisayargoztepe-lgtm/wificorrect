@@ -53,6 +53,12 @@ Cihaz: Debian 13 + Rust ikilisi `wificorrect` (`src/`). Merkez: Rust (`merkez/`,
 merkez .1, Visavis .10, Göztepe .11).
 Canlı müşteriler: **Göztepe Bilgisayar = 1537344** (cihaz 192.168.1.110, test kanalı) ve **Visavis** (tünel 10.99.0.10,
 kararlı kanal; numarası yönetimde; aşağıda "Visavis").
+**Visavis artık yok (kullanıcı 2026-12-19: "visavis yok artık o sadece denemeydi"):** tek canlı cihaz Göztepe. Tünelinin kapalı olması
+beklenen durumdur; aşağıdaki Visavis notları yalnızca geçmiş kaydıdır.
+**Göztepe merkeze iç adresten gider (2026-12-19):** cihaz merkezle aynı modemin arkasında ve modem cihazdan dış adrese giden isteği içeri
+döndürmüyor (tünel ve API zaman aşımına düşüyordu; modemi yeniden başlatmak düzeltmedi). Kullanıcı onayıyla cihazın `/etc/hosts`'una
+`192.168.1.109 api.wificorrect.com vpn.wificorrect.com` eklendi (yedek: `/etc/hosts.yedek-20261219-164624`). **Cihaz başka bir yere
+taşınırsa bu satır silinmeli**, yoksa orada merkeze ulaşamaz.
 
 ## Dallar ve durum (2026-11-06)
 Repo `bilgisayargoztepe-lgtm/wificorrect` (avsharbeyi'den devredildi). Her şey **`main`**'de (PR #3–#47 birleşti; #2 kapatıldı).
@@ -155,10 +161,11 @@ kapalı, dhcpcd çıkış kancası (operatör DNS'i) ve ppp ip-up kancası (yeni
 testleri 453/453 ve sahte operatörle cihazda (`scripts/pppoe-deneme.sh`, ağ ad alanlarında) 19/19 PASS; merkez testleri 22/22 dosya (merkez son
 düzeltmelerde değişmedi); gerçek PPPoE hattında denenmedi. Sırada: Visavis'in 0.4.18'e geçmesi, sonra ilk PPPoE'li müşteride canlı kabul.
 Servis parolasının 5 dk'da inmesi için merkez ve cihaz ikisi de ≥ 0.4.17 olmalı (eski merkezde parola günlük eşitlemeyle gelir).
-**Bilinen hata (merkez, düzeltilmedi):** "Şimdi güncelle" isteği istenen sürümün değil HERHANGİ bir güncelleme sonucunun zamanıyla tüketiliyor
-(`merkez/src/api.rs` `saglik`: `g["zaman"] > guncelleme_hemen` → `guncelleme_hemen_koy(0)`). Önceki kurulumun 10 dk denetimi sürerken basılırsa
-denetimin sonucu isteği siler (2026-10-24'te 0.4.15 denetimi 0.4.18 isteğini sildi); denetim bitince yeniden basmak gerekir. Düzeltme:
-yalnızca `g["surum"] == m["guncelleme_hemen_surum"]` ise tüket (+ test). Sürümler'deki hedef listesinde en yeni sürüm en üstte.
+**"Şimdi güncelle" hatası (merkez; 2026-12-19'da kodda düzeltildi, dal `simdi-guncelle-duzeltme`; canlı merkeze henüz kurulmadı):** istek, istenen
+sürümün değil HERHANGİ bir güncelleme sonucunun zamanıyla tüketiliyordu; önceki kurulumun 10 dk denetimi sürerken basılırsa denetimin sonucu
+isteği siliyordu (2026-10-24'te 0.4.15 denetimi 0.4.18 isteğini sildi). Artık yalnızca istenen sürümün sonucu tüketir (`merkez/src/api.rs` `saglik`;
+test `hemen_bayragi_baska_surumun_sonucuyla_tukenmez`). Merkez kurulana kadar: denetim bitince yeniden basmak gerekir. Sürümler'deki hedef
+listesinde en yeni sürüm en üstte.
 **Yönetim sol menü (2026-10-24, kullanıcı kararı; yalnızca merkez):** menü solda ve gruplu: Müşteriler (Müşteri listesi, Yeni
 müşteri, Bekleyen cihazlar) · Kayıtlar (Hareketler, Eski arşivler) · Ayarlar (Engel listeleri, SMS ayarları, Uyarı ayarları,
 Sürümler, Hesabım) · Çıkış; gruplar ok işaretiyle aşağı açılır (açık sayfanın grubu açık), telefonda menü gizli, üst şeritteki ☰ düğmesi açar (cihaz paneli gibi). Bütün cihazların admin parolası Hesabım'da
@@ -231,7 +238,7 @@ Bitenler (canlıda):
   karışmaz), `firmware-realtek`, iç disk yoksa boş USB belleğe kurulum. 0.4.15: boş/bozuk panel sertifikası yeniden üretilir
   (Visavis'te 0 baytlık `panel.crt/key` görüldü), monitörsüz açılış için EFI `startup.nsh`.
 
-## Visavis (ikinci canlı müşteri, 2026-10-16'dan)
+## Visavis (denemeydi, 2026-12-19 itibarıyla yok; geçmiş kaydı)
 - J1900; ISO 0.4.13 ile 7,5 GB USB belleğe kuruldu, kolay bağlamayla bağlandı; tünel 10.99.0.10, **kararlı** kanal, 0.4.16.
 - Portlar bu kutuda Göztepe'ninkinden farklı: internet **sol** port (`enp1s0`), misafir **sağ** port (`enp3s0`). Kurulumda
   internete çıkan port internet portu olur (`ag-ilk`); taşırken kablolar aynı porta takılmalı.

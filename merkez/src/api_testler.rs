@@ -653,6 +653,25 @@ fn hemen_bayragi_hedef_surume_bagli() {
     assert_eq!(rapor_yolla(&d, &k, &[]).1["guncelleme"]["hemen"], false);
 }
 
+/// Önceki sürümün 10 dk denetimi sürerken "Şimdi güncelle"ye basıldı: o denetimin sonucu (zamanı istekten sonra) yeni
+/// isteği silmemeli; istek yalnızca istenen sürümün sonucuyla tükenir. Python'da hata vardı, altın kaydı yok.
+#[test]
+fn hemen_bayragi_baska_surumun_sonucuyla_tukenmez() {
+    let _k = Kayit::altinsiz("bilinçli fark: şimdi güncelle isteği yalnızca istenen sürümün sonucuyla tükenir");
+    let (d, n, k) = surumlu("test", "0.4.1");
+    let g = |surum: &str, sonuc: &str, zaman: u64| ("guncelleme", json!({"surum": surum, "sonuc": sonuc, "zaman": zaman}));
+    for sonuc in ["tamam", "geri_alindi", "hata"] {
+        d.v.guncelleme_hemen_koy(n, 100.0, "0.4.1").unwrap();
+        let y = rapor_yolla(&d, &k, &[("paket", json!("0.4.0")), g("0.4.0", sonuc, 200)]).1;
+        assert_eq!(y["guncelleme"]["hemen"], true, "{sonuc}");
+        assert!(mus(&d, n).guncelleme_hemen == 100.0 && mus(&d, n).guncelleme_hemen_surum == "0.4.1", "{sonuc}");
+        // istenen sürümün istekten sonraki sonucu isteği tüketir
+        let y = rapor_yolla(&d, &k, &[("paket", json!("0.4.0")), g("0.4.1", sonuc, 300)]).1;
+        assert_eq!(y["guncelleme"]["hemen"], false, "{sonuc}");
+        assert!(mus(&d, n).guncelleme_hemen == 0.0 && mus(&d, n).guncelleme_hemen_surum.is_empty(), "{sonuc}");
+    }
+}
+
 #[test]
 fn en_son_hedefi_github_surumlerinin_en_yuksegi() {
     let _k = Kayit::bas("test_api", "test_en_son_hedefi_github_surumlerinin_en_yuksegi");

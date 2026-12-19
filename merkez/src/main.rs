@@ -23,6 +23,7 @@ mod ozet;
 mod rapor;
 mod raporlar;
 mod saglik;
+mod sertifika;
 mod sunucu;
 mod surumler;
 #[cfg(test)]

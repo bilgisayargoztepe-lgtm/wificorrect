@@ -13,6 +13,7 @@ use crate::kuyruk;
 use crate::listeler;
 use crate::merkez::Uygulama;
 use crate::netgsm;
+use crate::sertifika;
 use crate::ortak::{py_dogru, py_str, py_yazdirilabilir, Tasiyici};
 use crate::surumler;
 use crate::twilio;
@@ -197,6 +198,7 @@ pub struct Api {
     saat: Saat,
     pub surum_dizini: PathBuf,
     pub liste_dizini: PathBuf,
+    pub sertifika_yollari: sertifika::Yollar,
     kuyruk_ekle: KuyrukEkle,
     kuyruk_bekle: KuyrukBekle,
     kilit: GirisKilidi,
@@ -218,6 +220,7 @@ impl Api {
             saat,
             surum_dizini: PathBuf::from(surumler::DIZIN),
             liste_dizini: PathBuf::from(listeler::DIZIN),
+            sertifika_yollari: sertifika::Yollar::uretim(),
             kuyruk_ekle,
             kuyruk_bekle,
             kilit: GirisKilidi::default(),
@@ -280,7 +283,7 @@ impl Api {
     }
 
     pub fn isle(&self, i: &Istek) -> Sonuc<Yanit> {
-        const UCLAR: [&str; 10] = [
+        const UCLAR: [&str; 11] = [
             "/api/giris",
             "/api/eslesme",
             "/api/parola",
@@ -291,6 +294,7 @@ impl Api {
             "/api/liste",
             "/api/bekliyor",
             "/api/bagla",
+            "/api/sertifika",
         ];
         if i.yontem != "POST" || !UCLAR.contains(&i.yol.as_str()) {
             return Ok(hata(404, "yok", "Bulunamadı."));
@@ -315,6 +319,7 @@ impl Api {
             "/api/sms" => self.sms(&b),
             "/api/sms-dogrula" => self.sms_dogrula(&b),
             "/api/liste" => self.liste(&b),
+            "/api/sertifika" => self.sertifika(&b),
             "/api/bekliyor" => self.bekliyor(&b, ip),
             _ => self.bagla(&b, ip),
         }
@@ -726,6 +731,25 @@ impl Api {
             None => json(200, &json!({"sonuc": "hata", "kod": k})),
             Some(o) => json(200, &json!({"onay": o})),
         })
+    }
+
+    /// Giriş sayfası sertifikası: CSR'siz istek cihazın adını döner; CSR yalnızca o ad içinse kabul edilir.
+    fn sertifika(&self, b: &Value) -> Sonuc<Yanit> {
+        let Some(c) = self.cihaz(b)? else { return Ok(taninmadi()) };
+        if c.durum != "bagli" || !self.veri.hizmet_acik(&self.musteri(c.musteri)?) {
+            return Ok(hata(403, "yetki", "Bu işlem için yetkiniz yok."));
+        }
+        let ad = self.veri.sertifika_adi(c.id)?;
+        if b.get("csr").is_none() {
+            return Ok(json(200, &json!({"sonuc": "ad", "ad": ad})));
+        }
+        let Some(csr) = dize(b, "csr").filter(|s| sertifika::csr_adi(s).as_deref() == Some(ad.as_str())) else { return Ok(gecersiz()) };
+        let cevap = sertifika::iste(&self.veri, &self.sertifika_yollari, c.id, &ad, csr, self.simdi())?.map_err(|h| db_hatasi("sertifika isteği", h))?;
+        Ok(json(200, &match cevap {
+            sertifika::Cevap::Tamam(zincir) => json!({"sonuc": "tamam", "zincir": zincir}),
+            sertifika::Cevap::Bekliyor => json!({"sonuc": "bekliyor"}),
+            sertifika::Cevap::Red => json!({"sonuc": "hata", "kod": "red"}),
+        }))
     }
 
     /// Hazır engel listesi (gzip, düz metnin sha256'sı sağlık cevabında). Yalnızca bağlı ve hizmeti açık cihaza.

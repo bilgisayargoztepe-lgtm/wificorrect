@@ -445,6 +445,10 @@ fn tablolar(yol: &Path) -> Result<Value, String> {
             }
             satirlar.push(Value::Object(m));
         }
+        // Python'da olmayan tablo boşsa yok sayılır; satır varsa fark olarak görünür
+        if satirlar.is_empty() && crate::veri::YENI_TABLOLAR.contains(&ad.as_str()) {
+            continue;
+        }
         out.insert(ad, Value::Array(satirlar));
     }
     Ok(Value::Object(out))

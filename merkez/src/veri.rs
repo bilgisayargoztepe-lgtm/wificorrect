@@ -64,6 +64,8 @@ CREATE TABLE IF NOT EXISTS bekleyen (
   musteri INTEGER, ayrilma REAL NOT NULL DEFAULT 0, belirtec_ozet TEXT NOT NULL DEFAULT '',
   belirtec_bitis REAL NOT NULL DEFAULT 0, cihaz INTEGER, baglandi REAL NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS bekleyen_ip ON bekleyen(ip, son);
+CREATE TABLE IF NOT EXISTS sertifika (
+  cihaz INTEGER PRIMARY KEY REFERENCES cihaz(id), ad TEXT NOT NULL UNIQUE, istek REAL NOT NULL DEFAULT 0);
 ";
 /// Gerekli tablolar ve sütunlar (`sema_denetle`).
 pub const SUTUNLAR: [(&str, &[&str]); 11] = [
@@ -83,6 +85,9 @@ pub const SUTUNLAR: [(&str, &[&str]); 11] = [
     ("bekleyen", &["kimlik", "sir_ozet", "ilk", "son", "ip", "surum", "wan_mac", "wg_pub", "ssh_pub", "musteri", "ayrilma",
         "belirtec_ozet", "belirtec_bitis", "cihaz", "baglandi"]),
 ];
+
+/// Python'dan sonra eklenen tablolar: eski veritabanında (kurulum öncesi denetim, eski yedek) olmayabilir; `Veri::ac` oluşturur.
+pub const YENI_TABLOLAR: [&str; 1] = ["sertifika"];
 
 // Kolay bağlama (spec 2026-10-16): bağlanmamış cihazın bekleme kaydı
 pub const BEKLEYEN_SIL_SN: f64 = 7.0 * 86400.0; // bu kadar bildirmeyen kayıt silinir
@@ -661,7 +666,7 @@ impl Veri {
 
     /// Kilitli tek işlem (`BEGIN IMMEDIATE` … `COMMIT`); hata ya da panikte geri alınır. İçeride `self`'in kilitleyen
     /// yöntemleri çağrılmaz (kilit yeniden girilmez); `tx` doğrudan kullanılır.
-    fn islem<T>(&self, f: impl FnOnce(&Transaction) -> Sonuc<T>) -> Sonuc<T> {
+    pub(crate) fn islem<T>(&self, f: impl FnOnce(&Transaction) -> Sonuc<T>) -> Sonuc<T> {
         let mut c = self.kilit();
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let s = f(&tx)?;

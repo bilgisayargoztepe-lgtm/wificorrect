@@ -579,7 +579,13 @@ pub fn main_ile(db: &Path, durum_yolu: &Path, t: &dyn Tasiyici, saat: Saat, tur:
 
 pub fn main_uretim() -> i32 {
     let saat: Saat = Arc::new(ortak::simdi);
-    let tur = |v: &Veri, d: &Value, t: &dyn Tasiyici, simdi: f64| calistir(v, d, t, simdi, Path::new(crate::listeler::DIZIN));
+    let tur = |v: &Veri, d: &Value, t: &dyn Tasiyici, simdi: f64| {
+        // üye temizliği izlemeyi durdurmasın: hatası yalnızca günlüğe yazılır, ertesi gün yeniden denenir
+        if let Err(h) = crate::uye::gunluk_temizlik(v) {
+            crate::ortak::stderr_yaz(&format!("uye temizligi: {h}"));
+        }
+        calistir(v, d, t, simdi, Path::new(crate::listeler::DIZIN))
+    };
     main_ile(Path::new(crate::merkez::DB), Path::new(crate::durum::DURUM), &ortak::Curl, saat, &tur)
 }
 

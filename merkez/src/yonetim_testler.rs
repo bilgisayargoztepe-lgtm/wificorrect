@@ -1502,3 +1502,17 @@ fn surum_al_gercek_islevle_sahte_indirme() {
     let h = har(k.v(), None);
     assert!(h.iter().any(|h| h.olay == "SURUM_AL_HATA" && h.ayrinti == "ag yok"));
 }
+
+#[test]
+fn yonetim_yalniz_uye_sayisi() {
+    let _k = Kayit::altinsiz("üyelik: yeni özellik");
+    let k = kur();
+    let v = k.v();
+    let (n, _) = v.musteri_ekle("", None).unwrap();
+    assert!(!s(&k.al(&format!("/m/{n}"))).contains("Üye sayısı"));
+    v.uye_kaydet(n, "905551112233", "Zeliha", "Uydurma", "deneme-parola-1", "x").unwrap();
+    v.uye_kaydet(n, "905551112244", "Nermin", "Uydurma", "deneme-parola-1", "x").unwrap();
+    let h = s(&k.al(&format!("/m/{n}")));
+    assert!(h.contains("Üye sayısı: <b>2</b>"));
+    assert!(!["Zeliha", "Nermin", "Uydurma", "5551112233"].iter().any(|x| h.contains(x)));
+}

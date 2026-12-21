@@ -66,6 +66,10 @@ CREATE TABLE IF NOT EXISTS bekleyen (
 CREATE INDEX IF NOT EXISTS bekleyen_ip ON bekleyen(ip, son);
 CREATE TABLE IF NOT EXISTS sertifika (
   cihaz INTEGER PRIMARY KEY REFERENCES cihaz(id), ad TEXT NOT NULL UNIQUE, istek REAL NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS uye (
+  musteri INTEGER NOT NULL REFERENCES musteri(numara), telefon TEXT NOT NULL, ad TEXT NOT NULL, soyad TEXT NOT NULL,
+  tuz TEXT NOT NULL, ozet TEXT NOT NULL, yineleme INTEGER NOT NULL, olusturma TEXT NOT NULL, son_giris TEXT NOT NULL,
+  onay_zamani TEXT NOT NULL, onay_metin TEXT NOT NULL, PRIMARY KEY (musteri, telefon));
 ";
 /// Gerekli tablolar ve sütunlar (`sema_denetle`).
 pub const SUTUNLAR: [(&str, &[&str]); 11] = [
@@ -89,7 +93,7 @@ pub const SUTUNLAR: [(&str, &[&str]); 11] = [
 /// Python'dan sonra eklenen tablolar: eski veritabanında (kurulum öncesi denetim, eski yedek) olmayabilir; `Veri::ac` oluşturur.
 /// Altın kayıt karşılaştırması (yalnızca testte) bunları Python şemasında aramaz.
 #[cfg(test)]
-pub const YENI_TABLOLAR: [&str; 1] = ["sertifika"];
+pub const YENI_TABLOLAR: [&str; 2] = ["sertifika", "uye"];
 
 // Kolay bağlama (spec 2026-10-16): bağlanmamış cihazın bekleme kaydı
 pub const BEKLEYEN_SIL_SN: f64 = 7.0 * 86400.0; // bu kadar bildirmeyen kayıt silinir
@@ -662,8 +666,12 @@ impl Veri {
         ortak::TZ.timestamp_opt(sn, 0).single().map(|t| t.date_naive()).unwrap_or_default()
     }
 
-    fn simdi(&self) -> String {
-        ortak::now_iso((self.saat)())
+    pub(crate) fn simdi_sn(&self) -> f64 {
+        (self.saat)()
+    }
+
+    pub(crate) fn simdi(&self) -> String {
+        ortak::now_iso(self.simdi_sn())
     }
 
     /// Kilitli tek işlem (`BEGIN IMMEDIATE` … `COMMIT`); hata ya da panikte geri alınır. İçeride `self`'in kilitleyen

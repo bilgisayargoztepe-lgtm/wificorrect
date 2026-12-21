@@ -29,6 +29,7 @@ mod surumler;
 #[cfg(test)]
 mod test_yardim;
 mod twilio;
+mod uye;
 mod veri;
 mod web;
 mod yonetici;

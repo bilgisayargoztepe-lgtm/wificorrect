@@ -1,0 +1,9 @@
+[Unit]
+Description=WifiCorrect yönetim merkezi: cihazların giriş sayfası sertifika istekleri
+
+[Path]
+PathExistsGlob=/var/lib/wificorrect/sertifika/istek/*.csr
+Unit=wc-sertifika.service
+
+[Install]
+WantedBy=multi-user.target

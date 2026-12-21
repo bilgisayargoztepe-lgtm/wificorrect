@@ -1,0 +1,14 @@
+<h1>$m_yeni_parola_baslik</h1>
+<p class="hata genel">$hata_genel</p>
+<form method="post" action="$portal/yeni-parola">
+<input type="hidden" name="dst" value="$dst">
+<input type="hidden" name="dil" value="$dil_kod">
+<label for="parola">$m_yeni_parola</label>
+<input type="password" id="parola" name="parola" autocomplete="new-password" minlength="8" maxlength="128" required>
+<p class="not kucuk">$m_parola_en_az</p>
+<p class="hata">$hata_parola</p>
+<label for="parola2">$m_yeni_parola_tekrar</label>
+<input type="password" id="parola2" name="parola2" autocomplete="new-password" minlength="8" maxlength="128" required>
+<p class="hata">$hata_parola2</p>
+<button type="submit">$m_kaydet_baglan</button>
+</form>

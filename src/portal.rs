@@ -15,6 +15,9 @@ use std::process::ExitCode;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+mod uyelik;
+use uyelik::{Amac, Dogrulanmis, Kip};
+
 const AFTER_LOGIN_URL: &str = "http://www.google.com/"; // istenen sayfa bilinmiyorsa başarıdan sonra
 
 pub type Form = HashMap<String, String>;
@@ -91,6 +94,18 @@ struct Pending {
     riza: bool,
     /// Uzaktan doğrulama sürerken kod yenilendiyse sonuç eski koda uygulanmasın
     nonce: u64,
+    /// Üyelik akışı (`None`: üyeliksiz SMS girişi)
+    amac: Option<Amac>,
+}
+
+/// SMS kodu isteği (`Portal::kod_iste`): üyeliksiz giriş ve üyelik akışları ortak.
+struct KodIstegi {
+    phone: String,
+    ad: String,
+    soyad: String,
+    riza: bool,
+    dst: String,
+    amac: Option<Amac>,
 }
 
 /// Oturum açacak giriş: kişi anahtarı (telefon ya da kimlik), ad, soyad; `bitis` verilmişse oturum o anda biter
@@ -262,8 +277,14 @@ pub struct Portal {
     send_sms: Box<SmsFn>,
     check_sms: Box<CheckFn>,
     nonce: AtomicU64,
+    /// Numarası SMS koduyla doğrulanmış cihazlar (MAC → adım); üyelik işi bitince silinir
+    dogrulanmis: Mutex<HashMap<String, Dogrulanmis>>,
+    /// Merkezin üye uçları (testte sahte)
+    pub uye_http: Box<crate::merkez::Http>,
     pub host: String,
-    pub base_url: String,
+    /// Giriş sayfasının HTTPS adı: geçerli sertifikayla 443 dinleyicisi açılınca yazılır (`https_yokla`), bir daha silinmez.
+    /// Yokken portal bugünkü gibi yalnızca http çalışır.
+    pub https: std::sync::RwLock<Option<String>>,
     /// Yönetim merkezi bağı: bağlı değilse ya da lisans kapalıysa misafire internet verilmez (testte geçici)
     pub merkez_path: std::path::PathBuf,
     /// İnternet durumu sağlayıcısı (giriş sayfasındaki uyarı ve Servis; testte sahte)
@@ -289,6 +310,12 @@ fn template(name: &str) -> &'static str {
         "hata" => include_str!("sablon/hata.html"),
         "misafir" => include_str!("sablon/misafir.html"),
         "servis" => include_str!("sablon/servis.html"),
+        "uye_giris" => include_str!("sablon/uye_giris.html"),
+        "uye_ol" | "uye_tamamla" => include_str!("sablon/uye_ol.html"),
+        "uye_bitti" => include_str!("sablon/uye_bitti.html"),
+        "uye_tekrar" => include_str!("sablon/uye_tekrar.html"),
+        "parola_unuttum" => include_str!("sablon/parola_unuttum.html"),
+        "yeni_parola" => include_str!("sablon/yeni_parola.html"),
         _ => "",
     }
 }
@@ -554,7 +581,7 @@ impl Portal {
     pub fn new(cfg: Config, clock: Box<Clock>, wall: Box<Clock>, runner: Box<Runner>, send_sms: Box<SmsFn>, check_sms: Box<CheckFn>) -> Portal {
         let host = format!("{}:{}", cfg.main.router_ip, cfg.main.portal_port);
         Portal {
-            base_url: format!("http://{host}"),
+            https: std::sync::RwLock::new(None),
             host,
             cfg,
             pending: Mutex::default(),
@@ -566,6 +593,8 @@ impl Portal {
             send_sms,
             check_sms,
             nonce: AtomicU64::new(1),
+            dogrulanmis: Mutex::default(),
+            uye_http: Box::new(|yol, govde| crate::merkez::curl_sure(yol, govde, sms::MERKEZ_SURE)),
             merkez_path: crate::merkez::PATH.into(),
             internet: Box::new(internet_sistem),
             internet_onbellek: Mutex::default(),
@@ -574,6 +603,21 @@ impl Portal {
             servis_sira: Mutex::default(),
             ag_yollar: ag::Yollar::sistem(),
         }
+    }
+
+    /// HTTPS adı (dinleyici açıksa).
+    pub fn https_adi(&self) -> Option<String> {
+        self.https.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Formların ve bağlantıların kökü: HTTPS açıksa `https://<ad>`, değilse bugünkü `http://<router_ip>:<port>`.
+    pub fn taban(&self) -> String {
+        self.https_adi().map_or_else(|| self.http_taban(), |ad| format!("https://{ad}"))
+    }
+
+    /// Her zaman http: Servis sayfası sertifikadan ve internetten bağımsız çalışmalı.
+    pub fn http_taban(&self) -> String {
+        format!("http://{}", self.host)
     }
 
     /// Bekleyen koddan formu yeniden doldurmak için (numara `+` ile, ülke seçimi yok sayılır).
@@ -596,7 +640,9 @@ impl Portal {
         values.insert("site", self.cfg.main.site_name.clone());
         // "Bocafe'ye", "Starbucks'a": ek ünlü uyumuyla, kesme işaretiyle ayrılır
         values.insert("site_ye", format!("{}'{}", self.cfg.main.site_name, ek(&self.cfg.main.site_name, 'y')));
-        values.insert("portal", self.base_url.clone());
+        // Servis sayfası her zaman http (sertifikadan bağımsız); diğerleri HTTPS açıksa https
+        let kok = if page.tpl == "servis" { self.http_taban() } else { self.taban() };
+        values.insert("portal", kok);
         for (k, v) in &page.ctx {
             values.insert(k, v.clone());
         }
@@ -607,7 +653,7 @@ impl Portal {
         outer.insert("icerik_html", body);
         outer.insert("site", safe["site"].clone());
         // giriş yapmış telefonun başarı sayfası internet yokken yönlenmez: hedef açılmaz, uyarı ve Servis bağlantısı okunabilsin
-        let yonlenmez = page.tpl == "basarili" && internet_yok.is_some();
+        let yonlenmez = matches!(page.tpl, "basarili" | "uye_bitti") && internet_yok.is_some();
         outer.insert("bas_html", if yonlenmez { String::new() } else { safe.get("bas_html").cloned().unwrap_or_default() });
         outer.insert("internet_uyari_html", internet_yok.map_or_else(String::new, |durum| internet_uyarisi(&durum, d)));
         outer.insert("dil_kod", d.kod().into());
@@ -623,9 +669,15 @@ impl Portal {
         if page.tpl == "servis" {
             return String::new(); // Servis yalnızca Türkçe (teknisyen sayfası)
         }
-        let yol = if page.tpl == "misafir" { "/misafir" } else { "/" };
+        let yol = match page.tpl {
+            "misafir" => "/misafir",
+            "uye_ol" => "/uye-ol",
+            "parola_unuttum" => "/parola-unuttum",
+            _ => "/",
+        };
+        let kok = if page.tpl == "servis" { self.http_taban() } else { self.taban() };
         let mut ek = String::new();
-        if page.tpl == "kod" {
+        if matches!(page.tpl, "kod" | "yeni_parola" | "uye_tamamla" | "uye_tekrar") {
             ek.push_str("&amp;sayfa=kod");
         }
         let dst = page.ctx.iter().find(|(k, _)| *k == "dst").map_or("", |(_, v)| v.as_str());
@@ -634,7 +686,7 @@ impl Portal {
         }
         let a = |x: Dil, ad: &str| {
             let cur = if x == page.dil { " aria-current=\"true\"" } else { "" };
-            format!("<a href=\"{}{yol}?dil={}{ek}\" lang=\"{}\"{cur}>{ad}</a>", html_escape(&self.base_url), x.kod(), x.kod())
+            format!("<a href=\"{}{yol}?dil={}{ek}\" lang=\"{}\"{cur}>{ad}</a>", html_escape(&kok), x.kod(), x.kod())
         };
         format!("<nav class=\"dil\" aria-label=\"{}\">{} | {}</nav>", dil::m(page.dil, "dil_secimi"), a(Dil::Tr, "TR"), a(Dil::En, "EN"))
     }
@@ -646,26 +698,34 @@ impl Portal {
 
     fn form_page_dil(&self, form: &Form, errors: Vec<(&'static str, String)>, dst: &str, d: Dil) -> Page {
         let f = |k: &str| form.get(k).cloned().unwrap_or_default();
-        let pm = &self.cfg.portal;
         let mut ctx = vec![
             ("ad", f("ad")),
             ("soyad", f("soyad")),
             ("telefon", f("telefon")),
-            ("sozlesme_checked", if f("sozlesme") == "1" { "checked".into() } else { String::new() }),
-            ("riza_checked", if f("riza") == "1" { "checked".into() } else { String::new() }),
-            // açık rıza metni onay kutusunun yanında (kısa metin; satır sonları korunur)
-            ("riza_metni_html", html_escape(&self.hukuki(d, &pm.acik_riza, &pm.acik_riza_en)).replace('\n', "<br>")),
-            ("sozlesme_html", metin_html_dil(&self.hukuki(d, &pm.sozlesme, &pm.sozlesme_en), d)),
-            ("aydinlatma_html", metin_html_dil(&self.hukuki(d, &pm.aydinlatma, &pm.aydinlatma_en), d)),
             ("dst", dst.to_string()),
             ("ulke_secenekleri_html", ulkeler::options_html(form.get("ulke").map_or("TR", String::as_str))),
             ("misafir_html", self.misafir_dugmesi(dst, d)),
         ];
+        ctx.extend(self.onay_alanlari(form, d));
         for k in ["hata_genel", "hata_ad", "hata_soyad", "hata_telefon", "hata_riza", "hata_sozlesme"] {
             let v = errors.iter().find(|(e, _)| *e == k).map(|(_, v)| v.clone()).unwrap_or_default();
             ctx.push((k, v));
         }
         Page::new("giris", ctx, d)
+    }
+
+    /// Onay kutularının durumu ve hukuki metinler (giriş, misafir kodu ve üye ol formlarında ortak).
+    fn onay_alanlari(&self, form: &Form, d: Dil) -> [(&'static str, String); 5] {
+        let secili = |k: &str| if form.get(k).is_some_and(|v| v == "1") { "checked".to_string() } else { String::new() };
+        let pm = &self.cfg.portal;
+        [
+            ("sozlesme_checked", secili("sozlesme")),
+            ("riza_checked", secili("riza")),
+            // açık rıza metni onay kutusunun yanında (kısa metin; satır sonları korunur)
+            ("riza_metni_html", html_escape(&self.hukuki(d, &pm.acik_riza, &pm.acik_riza_en)).replace('\n', "<br>")),
+            ("sozlesme_html", metin_html_dil(&self.hukuki(d, &pm.sozlesme, &pm.sozlesme_en), d)),
+            ("aydinlatma_html", metin_html_dil(&self.hukuki(d, &pm.aydinlatma, &pm.aydinlatma_en), d)),
+        ]
     }
 
     /// Hukuki metin sayfa dilinde, işletme bilgileriyle doldurulmuş (`metin_doldur`): İngilizcesi yazılmamışsa Türkçesi.
@@ -679,11 +739,20 @@ impl Portal {
 
     fn code_page(&self, p: &Pending, note: &str, error: &str, d: Dil) -> Page {
         let dakika = (self.cfg.limits.otp_ttl_sec / 60).max(1);
+        // üye olunup olunmadığını söylemez: aynı akışta her numarada aynı satır
+        let (adim, geri_yol) = match &p.amac {
+            Some(Amac::Kayit { .. }) => (dil::m(d, "kod_uye_ol"), "/uye-ol"),
+            Some(Amac::Yenileme) => (dil::m(d, "kod_yenileme"), "/parola-unuttum"),
+            Some(_) => (dil::m(d, "kod_uye_giris"), "/"),
+            None => ("", "/"),
+        };
         Page::new(
             "kod",
             vec![
                 ("telefon_maskeli", ulkeler::mask_phone(&p.phone)),
                 ("dakika", dakika.to_string()),
+                ("adim", adim.into()),
+                ("geri_yol", geri_yol.into()),
                 ("not", note.into()),
                 ("hata", error.into()),
             ],
@@ -692,7 +761,7 @@ impl Portal {
     }
 
     fn error_page(&self, msg: &str, d: Dil) -> Page {
-        Page::new("hata", vec![("mesaj", msg.into())], d)
+        Page::new("hata", vec![("mesaj", msg.into()), ("misafir_html", String::new())], d)
     }
 
     /// JS yok (CSP): 1 sn sonra yönlen. Telefonların giriş penceresi interneti görünce kendini kapatır.
@@ -742,8 +811,15 @@ impl Portal {
             if let Some(p) = p {
                 return self.code_page(&p, "", "", d);
             }
+            if let Some(pg) = self.devam(ip, mac, d) {
+                return pg;
+            }
         }
-        self.form_page_dil(&Form::new(), vec![], dst, d)
+        match self.kip() {
+            Kip::Eski => self.form_page_dil(&Form::new(), vec![], dst, d),
+            Kip::Uyelik => self.uye_giris_sayfasi(&Form::new(), vec![], dst, d),
+            Kip::Hazirlaniyor => self.hazirlaniyor(dst, d),
+        }
     }
 
     /// Oturumu süren cihaz DHCP'den yeni IP ile döndü: SMS istemeden oturumu yeni IP'ye taşır.
@@ -797,6 +873,11 @@ impl Portal {
         let get = |k: &str| form.get(k).map(String::as_str).unwrap_or("");
         let dst = safe_dst(get("dst"));
         let Some(mac) = mac else { return self.error_page(dil::m(d, "mac_yok"), d) };
+        match self.kip() {
+            Kip::Eski => {}
+            Kip::Uyelik => return self.uye_giris_sayfasi(form, vec![], &dst, d), // üyeliksiz giriş yolu kapalı
+            Kip::Hazirlaniyor => return self.hazirlaniyor(&dst, d),
+        }
         let ulke = if get("ulke").is_empty() { "TR" } else { get("ulke") };
         let (ad, soyad, phone) = (ortak::clean_name(get("ad")), ortak::clean_name(get("soyad")), ulkeler::normalize_phone(ulke, get("telefon")));
         let mut errors = vec![];
@@ -819,13 +900,24 @@ impl Portal {
         let (Some(ad), Some(soyad), Some(phone), true) = (ad, soyad, phone, errors.is_empty()) else {
             return self.form_page_dil(form, errors, &dst, d);
         };
+        let ist = KodIstegi { phone, ad, soyad, riza: true, dst: dst.clone(), amac: None };
+        self.kod_iste(ip, mac, ist, d, &|h| self.form_page_dil(form, vec![("hata_genel", h)], &dst, d))
+    }
+
+    /// Hız sınırları → SMS → bekleyen kod. `geri`: kod gönderilemezse gösterilecek form (ileti hazır metin).
+    fn kod_iste(&self, ip: &str, mac: &str, ist: KodIstegi, d: Dil, geri: &dyn Fn(String) -> Page) -> Page {
+        let KodIstegi { phone, ad, soyad, riza, dst, amac } = ist;
         let now = (self.clock)();
         let day = ortak::day_of(&ortak::now_iso((self.wall)())).to_string();
         let cooldown = self.cfg.limits.resend_cooldown_sec as f64;
         let code = {
-            let pending = lock(&self.pending);
-            if let Some(p) = pending.get(mac) {
+            let mut pending = lock(&self.pending);
+            if let Some(p) = pending.get_mut(mac) {
                 if p.phone == phone && now - p.sent_at < cooldown && now < p.expires {
+                    if amac.is_some() {
+                        // yeni SMS gitmez ama kişi başka düğmeyle geldi (ör. parolamı unuttum → üye ol): son istediği yapılsın
+                        (p.ad, p.soyad, p.dst, p.amac) = (ad, soyad, dst, amac);
+                    }
                     let wait = (cooldown - (now - p.sent_at)) as i64 + 1;
                     return self.code_page(p, &dil::f(d, "kod_az_once", &[&wait.to_string()]), "", d);
                 }
@@ -834,7 +926,7 @@ impl Portal {
                 drop(pending);
                 let olay = if kind == "tavan" { "SMS_TAVAN" } else { "OTP_ISTEK" };
                 self.audit(olay, ip, mac, &phone, &format!("red={kind}"));
-                return self.form_page_dil(form, vec![("hata_genel", msg)], &dst, d);
+                return geri(msg);
             }
             self.rl.hit(&format!("tel:{phone}"), now);
             self.rl.hit(&format!("mac:{mac}"), now);
@@ -849,7 +941,7 @@ impl Portal {
             } else {
                 self.audit("OTP_HATA", ip, mac, &phone, &format!("{}={}", r.saglayici.ad(), r.kod));
             }
-            return self.form_page_dil(form, vec![("hata_genel", dil::cevir(d, sms::message_for(r.saglayici, &r.kod)))], &dst, d);
+            return geri(dil::cevir(d, sms::message_for(r.saglayici, &r.kod)));
         }
         let p = Pending {
             phone: phone.clone(),
@@ -861,8 +953,9 @@ impl Portal {
             attempts: 0,
             sent_at: now,
             uzak_dogrulama: r.saglayici == Saglayici::Twilio && !r.mock,
-            riza: get("riza") == "1",
+            riza,
             nonce: self.nonce.fetch_add(1, Ordering::Relaxed),
+            amac,
         };
         let page = self.code_page(&p, "", "", d);
         lock(&self.pending).insert(mac.to_string(), p);
@@ -881,10 +974,13 @@ impl Portal {
             return pg;
         }
         let p = mac.and_then(|m| lock(&self.pending).get(m).cloned());
-        let Some(p) = p else {
-            return self.form_page_dil(&Form::new(), vec![("hata_genel", dil::m(d, "kod_yok_bilgi").into())], "", d);
-        };
-        self.send_code(ip, mac, &Self::prefill(&p, d))
+        let (Some(mac), Some(p)) = (mac, p) else { return self.baslangic(None, dil::m(d, "kod_yok_bilgi").into(), d) };
+        if p.amac.is_none() {
+            return self.send_code(ip, Some(mac), &Self::prefill(&p, d));
+        }
+        // parola bekleyen kodda duruyor: yeniden sorulmaz, merkeze yeniden gidilmez
+        let ist = KodIstegi { phone: p.phone.clone(), ad: p.ad.clone(), soyad: p.soyad.clone(), riza: p.riza, dst: p.dst.clone(), amac: p.amac.clone() };
+        self.kod_iste(ip, mac, ist, d, &|h| self.code_page(&p, "", &h, d))
     }
 
     pub fn verify(&self, ip: &str, mac: Option<&str>, form: &Form) -> Page {
@@ -899,15 +995,21 @@ impl Portal {
         if self.rl.count(&fail_key, fail_lock as f64, now) >= 10 {
             return self.error_page(&dil::f(d, "kilit", &[&(fail_lock / 60).to_string()]), d);
         }
-        let not_found = || self.form_page_dil(&Form::new(), vec![("hata_genel", dil::m(d, "kod_yok").into())], "", d);
+        // çift dokunma ya da sayfa yenileme: ilk istek kodu harcadı; onun vardığı yer gösterilir
+        let not_found = || {
+            self.devam(ip, mac, d).unwrap_or_else(|| if self.session_for(ip, mac) { self.success_page("", d) } else { self.kod_yok(d) })
+        };
         let code: String = form.get("kod").map(|k| k.chars().filter(char::is_ascii_digit).collect()).unwrap_or_default();
         // 1) bekleyen kod
         let p = {
             let mut pending = lock(&self.pending);
-            let Some(p) = pending.get(mac).cloned() else { return not_found() };
+            let Some(p) = pending.get(mac).cloned() else {
+                drop(pending); // `devam` süren isteği bekleyebilir
+                return not_found();
+            };
             if now >= p.expires {
                 pending.remove(mac);
-                return self.form_page_dil(&Self::prefill(&p, d), vec![("hata_genel", dil::m(d, "kod_suresi").into())], &p.dst, d);
+                return self.baslangic(Some(&p), dil::m(d, "kod_suresi").into(), d);
             }
             p
         };
@@ -928,10 +1030,16 @@ impl Portal {
             ct_eq(&code, &p.code)
         };
         // 3) sonucu uygula — bu arada kod yenilendiyse eski sonuç uygulanmaz
+        let mut uyelik = None;
         let wrong_page = {
             let mut pending = lock(&self.pending);
-            let Some(cur) = pending.get_mut(mac).filter(|c| c.nonce == p.nonce) else { return not_found() };
+            let Some(cur) = pending.get_mut(mac).filter(|c| c.nonce == p.nonce) else {
+                drop(pending);
+                return not_found();
+            };
             if matched {
+                // amaç bu arada değişmiş olabilir (aynı numara, başka düğme): sonuncusu geçerli
+                uyelik = cur.amac.take().map(|a| self.dogrulandi(mac, cur, a));
                 pending.remove(mac);
                 None
             } else {
@@ -940,7 +1048,7 @@ impl Portal {
                 let left = self.cfg.limits.otp_max_attempts.saturating_sub(cur.attempts);
                 Some(if left == 0 {
                     pending.remove(mac);
-                    self.form_page_dil(&Self::prefill(&p, d), vec![("hata_genel", dil::m(d, "cok_hatali").into())], &p.dst, d)
+                    self.baslangic(Some(&p), dil::m(d, "cok_hatali").into(), d)
                 } else {
                     self.code_page(&p, "", &dil::f(d, "kod_hatali", &[&left.to_string()]), d)
                 })
@@ -949,6 +1057,10 @@ impl Portal {
         if let Some(page) = wrong_page {
             self.audit("OTP_HATALI_KOD", ip, mac, &p.phone, "");
             return page;
+        }
+        if let Some(dg) = uyelik {
+            self.audit("OTP_BASARILI", ip, mac, &p.phone, "uyelik");
+            return self.uyelik_tamamla(ip, mac, dg, d);
         }
         let g = Giris { kisi: &p.phone, ad: &p.ad, soyad: &p.soyad, bitis: None, ek: format!("sozlesme=1 riza={}", u8::from(p.riza)), kod_id: None };
         let Some(s) = self.open_session(ip, mac, &g) else {
@@ -965,7 +1077,7 @@ impl Portal {
             return String::new();
         }
         let dst = if dst.is_empty() { String::new() } else { format!("&amp;dst={}", pct_encode(dst)) };
-        format!("<a class=\"dugme\" href=\"{}/misafir?dil={}{dst}\">{}</a>", html_escape(&self.base_url), d.kod(), html_escape(self.misafir_adi(d)))
+        format!("<a class=\"dugme\" href=\"{}/misafir?dil={}{dst}\">{}</a>", html_escape(&self.taban()), d.kod(), html_escape(self.misafir_adi(d)))
     }
 
     /// Düğme / sayfa başlığı: Otel "Otel misafiriyim", Yurt "Yurt sakiniyim".
@@ -975,7 +1087,6 @@ impl Portal {
 
     fn misafir_form(&self, form: &Form, errors: Vec<(&'static str, String)>, dst: &str, d: Dil) -> Page {
         let f = |k: &str| form.get(k).cloned().unwrap_or_default();
-        let pm = &self.cfg.portal;
         let tur = f("tur");
         let uyruk = f("uyruk");
         let secili = |a: &str| if tur == a || (a == "tc" && tur.is_empty()) { "checked".to_string() } else { String::new() };
@@ -992,13 +1103,9 @@ impl Portal {
             ("tc", f("tc")),
             ("pasaport", f("pasaport")),
             ("uyruk_secenekleri_html", uyruklar),
-            ("sozlesme_checked", if f("sozlesme") == "1" { "checked".into() } else { String::new() }),
-            ("riza_checked", if f("riza") == "1" { "checked".into() } else { String::new() }),
-            ("riza_metni_html", html_escape(&self.hukuki(d, &pm.acik_riza, &pm.acik_riza_en)).replace('\n', "<br>")),
-            ("sozlesme_html", metin_html_dil(&self.hukuki(d, &pm.sozlesme, &pm.sozlesme_en), d)),
-            ("aydinlatma_html", metin_html_dil(&self.hukuki(d, &pm.aydinlatma, &pm.aydinlatma_en), d)),
             ("dst", dst.to_string()),
         ];
+        ctx.extend(self.onay_alanlari(form, d));
         for k in ["hata_genel", "hata_tur", "hata_tc", "hata_pasaport", "hata_uyruk", "hata_kod", "hata_riza", "hata_sozlesme"] {
             let v = errors.iter().find(|(e, _)| *e == k).map(|(_, v)| v.clone()).unwrap_or_default();
             ctx.push((k, v));
@@ -1283,7 +1390,7 @@ impl Portal {
             ("govde_html", govde_html),
         ];
         if yenile {
-            let hedef = format!("{}/servis?izle=1", html_escape(&self.base_url));
+            let hedef = format!("{}/servis?izle=1", html_escape(&self.http_taban()));
             ctx.push(("bas_html", format!("<meta http-equiv=\"refresh\" content=\"{SERVIS_YENILE_SN};url={hedef}\">")));
         }
         Page::new("servis", ctx, Dil::Tr)
@@ -1299,7 +1406,7 @@ impl Portal {
              {}<button type=\"submit\">Kaydet ve bağlan</button></form>\
              <p class=\"not\">Servis parolası her kayıtta yeniden yazılır. Kaydedince ayar uygulanır (PPPoE Açık ise yeniden bağlanır, \
              Kapalı ise durur) ve sayfa birkaç saniyede bir yenilenip durumu gösterir; internet gelince giriş sayfası açılır.</p>",
-            html_escape(&self.base_url),
+            html_escape(&self.http_taban()),
             pppoe::servis_form_html(alanlar, kullanici)
         )
     }
@@ -1319,7 +1426,7 @@ impl Portal {
 
     /// İzleme sayfası: durum + ayarlara dönüş bağlantısı; birkaç saniyede bir kendini yeniler (internet gelince giriş sayfasına).
     fn servis_izle(&self, durum: Option<&Durum>, bilgi: &str) -> Page {
-        let govde = format!("<p><a href=\"{}/servis\">Ayarları değiştir</a></p>", html_escape(&self.base_url));
+        let govde = format!("<p><a href=\"{}/servis\">Ayarları değiştir</a></p>", html_escape(&self.http_taban()));
         self.servis_page(durum, "", bilgi, govde, true)
     }
 
@@ -1556,8 +1663,12 @@ fn baslik(req: &tiny_http::Request, ad: &'static str) -> String {
     req.headers().iter().find(|h| h.field.equiv(ad)).map(|h| h.value.as_str().to_string()).unwrap_or_default()
 }
 
-fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request) {
-    let base = p.base_url.clone();
+/// `guvenli`: istek 443'teki HTTPS dinleyicisinden geldi. HTTPS açıkken http yalnızca yönlendirir (Servis hariç): formlar ve
+/// parolalar http'de hiç işlenmez. Telefonların "ağda oturum açın" denetimi http ile gelir ve buradan https'e gider.
+fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request, guvenli: bool) {
+    let https = p.https_adi();
+    // yönlendirmelerin ve formların kökü; Servis sayfasının CSP'si aşağıda http'ye çevrilir
+    let base = p.taban();
     let text = |req, code, msg: &str| respond(req, code, msg.to_string(), "text/plain; charset=utf-8", vec![], &base);
     let git = |req, to: String| respond(req, 302, String::new(), "text/html; charset=utf-8", vec![("Location", to)], &base);
     let ip = req.remote_addr().map(|a| a.ip().to_string()).unwrap_or_default();
@@ -1577,11 +1688,30 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request) {
     }
     per_ip.hit(&ip, now);
     let host = baslik(&req, "Host");
-    if host != p.host {
+    if let (true, Some(ad)) = (guvenli, https.as_deref()) {
+        // HTTPS'te yalnızca cihazın kendi adı: başka adla gelen (IP, eski ad) adıyla yeniden açılsın
+        if host != ad && host != format!("{ad}:443") {
+            return git(req, format!("{base}/"));
+        }
+        if path == "/servis" {
+            return git(req, format!("{}{url}", p.http_taban()));
+        }
+    } else if host != p.host {
         // nft'nin 80 → 8080 yönlendirdiği yabancı istek: portala gönder, gitmek istediği adresi hatırla
         let dst = if host.is_empty() { String::new() } else { safe_dst(&format!("http://{host}{url}")) };
         let q = if dst.is_empty() { String::new() } else { format!("?dst={}", pct_encode(&dst)) };
         return git(req, format!("{base}/{q}"));
+    }
+    if !guvenli && https.is_some() && path != "/servis" {
+        if *req.method() != tiny_http::Method::Post {
+            return git(req, format!("{base}{url}"));
+        }
+        // form işlenmez; gövdeden yalnızca sayfanın dili okunur (yönlenen sayfa aynı dilde açılsın)
+        let mut raw = vec![];
+        let _ = req.as_reader().take(4096).read_to_end(&mut raw);
+        let d = dil_sec(parse_query(&String::from_utf8_lossy(&raw)).get("dil").map(String::as_str));
+        let kod = if matches!(path, "/dogrula" | "/tekrar-gonder") { "sayfa=kod&" } else { "" };
+        return git(req, format!("{base}/?{kod}dil={}", d.kod()));
     }
     let mac = ortak::lookup_mac(&ip, &p.cfg.main.leases_file);
     let mac = mac.as_deref();
@@ -1606,6 +1736,16 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request) {
                     None => return git(req, format!("{base}/")),
                 }
             }
+            "/uye-ol" | "/parola-unuttum" => {
+                if q.get("dil").and_then(|v| dil::Dil::coz(v)).is_some() {
+                    extra.push(("Set-Cookie", dil::cerez_basligi(d)));
+                }
+                let dst = safe_dst(q.get("dst").map(String::as_str).unwrap_or(""));
+                match p.uyelik_get(path, &ip, mac, &dst, d) {
+                    Some(pg) => pg,
+                    None => return git(req, format!("{base}/")),
+                }
+            }
             // yalnızca internet yokken; varken giriş sayfasına
             "/servis" => match p.servis_sayfasi(q.get("izle").is_some_and(|v| v == "1")) {
                 Some(pg) => pg,
@@ -1614,11 +1754,13 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request) {
             _ => return git(req, format!("{base}/")),
         },
         tiny_http::Method::Post => {
-            if req.body_length().unwrap_or(0) > 4096 {
+            let uyelik = matches!(path, "/uye-ol" | "/uye-giris" | "/parola-unuttum" | "/yeni-parola" | "/uye-ol-tamamla" | "/uye-tamam");
+            let sinir = if uyelik { uyelik::GOVDE_SINIRI } else { 4096 };
+            if req.body_length().unwrap_or(0) > sinir {
                 return text(req, 413, dil::m(d, "istek_buyuk"));
             }
             let mut raw = String::new();
-            if req.as_reader().take(4096).read_to_string(&mut raw).is_err() {
+            if req.as_reader().take(sinir as u64).read_to_string(&mut raw).is_err() {
                 return text(req, 400, dil::m(d, "istek_gecersiz"));
             }
             let mut form = parse_query(&raw);
@@ -1628,6 +1770,10 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request) {
                 "/kod-gonder" => p.send_code(&ip, mac, &form),
                 "/dogrula" => p.verify(&ip, mac, &form),
                 "/tekrar-gonder" => p.resend_dil(&ip, mac, d),
+                _ if uyelik => match p.uyelik_post(path, &ip, mac, &form) {
+                    Some(pg) => pg,
+                    None => return git(req, format!("{base}/")),
+                },
                 "/misafir/dogrula" => match p.misafir_dogrula(&ip, mac, &form) {
                     Some(pg) => pg,
                     None => return git(req, format!("{base}/")),
@@ -1643,11 +1789,63 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request) {
         _ => return text(req, 405, dil::m(d, "istek_desteklenmez")),
     };
     let html = p.render(&page);
-    respond(req, 200, html, "text/html; charset=utf-8", extra, &base);
+    let csp_kok = if page.tpl == "servis" { p.http_taban() } else { base };
+    respond(req, 200, html, "text/html; charset=utf-8", extra, &csp_kok);
 }
+
+/// `server`'dan gelen istekleri `n` işçiyle işler. Her dinleyicinin kendi işçileri vardır: HTTPS'te el sıkışmada takılan
+/// bağlantılar http'yi bekletmez.
+fn isciler(server: Arc<tiny_http::Server>, portal: Arc<Portal>, per_ip: Arc<RateLimiter>, guvenli: bool, n: usize) -> Vec<std::thread::JoinHandle<()>> {
+    (0..n)
+        .map(|_| {
+            let (server, portal, per_ip) = (server.clone(), portal.clone(), per_ip.clone());
+            std::thread::spawn(move || loop {
+                match server.recv() {
+                    Ok(req) => {
+                        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&portal, &per_ip, req, guvenli)));
+                        if r.is_err() {
+                            eprintln!("portal: istek işlenirken beklenmeyen hata");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("portal: bağlantı hatası: {e}");
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                }
+            })
+        })
+        .collect()
+}
+
+/// Sertifika varsa ve HTTPS henüz kapalıysa `adres`te HTTPS dinleyicisini açar ve adı yazar (bir kez; yenilenen sertifikayı
+/// gece işi portalı yeniden başlatarak verir). Açılan dinleyicinin portu döner. Açılamazsa http bugünkü gibi sürer.
+fn https_yokla(p: &Arc<Portal>, per_ip: &Arc<RateLimiter>, y: &crate::sertifika::Yollar, adres: &str) -> Option<u16> {
+    if p.https_adi().is_some() {
+        return None;
+    }
+    let e = crate::sertifika::etkin(y)?;
+    let ssl = tiny_http::SslConfig { certificate: e.zincir, private_key: e.anahtar };
+    let server = match tiny_http::Server::https(adres, ssl) {
+        Ok(s) => Arc::new(s),
+        Err(err) => {
+            eprintln!("portal: https {adres} açılamadı: {err}");
+            return None;
+        }
+    };
+    let port = server.server_addr().to_ip().map_or(0, |a| a.port());
+    drop(isciler(server, p.clone(), per_ip.clone(), true, 8)); // işçiler süreç boyunca yaşar
+    *p.https.write().unwrap_or_else(|e| e.into_inner()) = Some(e.ad.clone());
+    eprintln!("portal: https {adres} dinleniyor ({})", e.ad);
+    p.audit("HTTPS_ACILDI", "", "", "", &e.ad);
+    Some(port)
+}
+
+/// Sertifika ilk alındığında portal yeniden başlamadan HTTPS'e geçsin diye yoklama aralığı.
+const HTTPS_YOKLAMA_SN: u64 = 60;
 
 pub fn run(cfg: Config) -> ExitCode {
     let addr = format!("{}:{}", cfg.main.router_ip, cfg.main.portal_port);
+    let https_addr = format!("{}:443", cfg.main.router_ip);
     let server = match tiny_http::Server::http(&addr) {
         Ok(s) => Arc::new(s),
         Err(e) => {
@@ -1668,26 +1866,19 @@ pub fn run(cfg: Config) -> ExitCode {
     portal.audit("SERVIS_BASLADI", "", "", "", "portal");
     eprintln!("portal: {addr} dinleniyor (SMS deneme modu: {})", if portal.cfg.sms.mock { "açık" } else { "kapalı" });
     let per_ip = Arc::new(RateLimiter::default());
-    // ponytail: 8 işçi + gövde ≤ 4 KB; yavaş istemci bir işçiyi en çok gövde okuma süresince tutar. Kafe ölçeğinde yeterli.
-    let workers: Vec<_> = (0..8)
-        .map(|_| {
-            let (server, portal, per_ip) = (server.clone(), portal.clone(), per_ip.clone());
-            std::thread::spawn(move || loop {
-                match server.recv() {
-                    Ok(req) => {
-                        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(&portal, &per_ip, req)));
-                        if r.is_err() {
-                            eprintln!("portal: istek işlenirken beklenmeyen hata");
-                        }
-                    }
-                    Err(e) => {
-                        eprintln!("portal: bağlantı hatası: {e}");
-                        std::thread::sleep(std::time::Duration::from_millis(100));
-                    }
-                }
-            })
-        })
-        .collect();
+    // ponytail: 8 işçi + gövde ≤ 16 KB; yavaş istemci bir işçiyi en çok gövde okuma süresince tutar. Kafe ölçeğinde yeterli.
+    let workers = isciler(server, portal.clone(), per_ip.clone(), false, 8);
+    {
+        let (portal, per_ip) = (portal.clone(), per_ip.clone());
+        std::thread::spawn(move || {
+            let y = crate::sertifika::Yollar::sistem();
+            loop {
+                https_yokla(&portal, &per_ip, &y, &https_addr); // açıksa bir şey yapmaz
+                portal.uyelik_temizle(); // süresi geçen parolalar bellekte kalmasın
+                std::thread::sleep(std::time::Duration::from_secs(HTTPS_YOKLAMA_SN));
+            }
+        });
+    }
     for w in workers {
         let _ = w.join();
     }
@@ -1699,30 +1890,32 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    struct T {
-        p: Portal,
-        mono: Arc<Mutex<f64>>,
-        wall: Arc<Mutex<f64>>,
-        calls: Arc<Mutex<Vec<Vec<String>>>>,
-        sms: Arc<Mutex<Vec<(String, String, &'static str)>>>,
+    pub(super) struct T {
+        pub(super) p: Portal,
+        pub(super) mono: Arc<Mutex<f64>>,
+        pub(super) wall: Arc<Mutex<f64>>,
+        pub(super) calls: Arc<Mutex<Vec<Vec<String>>>>,
+        pub(super) sms: Arc<Mutex<Vec<(String, String, &'static str)>>>,
         /// sahte merkezin cevabı (boş: başarı, deneme modu)
-        cevap: Arc<Mutex<Option<Sonuc>>>,
+        pub(super) cevap: Arc<Mutex<Option<Sonuc>>>,
         /// sahte merkezin Twilio doğrulaması: çağrılan kodlar, onaylanan kod, ağ hatası
-        kontrol: Arc<Mutex<Vec<String>>>,
-        onayli: Arc<Mutex<String>>,
-        ag: Arc<Mutex<bool>>,
-        root: std::path::PathBuf,
+        pub(super) kontrol: Arc<Mutex<Vec<String>>>,
+        pub(super) onayli: Arc<Mutex<String>>,
+        pub(super) ag: Arc<Mutex<bool>>,
+        pub(super) root: std::path::PathBuf,
         /// sahte durum sağlayıcı: `None` internet var (varsayılan), `Some(durum)` yok
-        internet: Arc<Mutex<Option<Durum>>>,
+        pub(super) internet: Arc<Mutex<Option<Durum>>>,
         /// sağlayıcı kaç kez çağrıldı (önbellek)
-        yoklama: Arc<AtomicUsize>,
+        pub(super) yoklama: Arc<AtomicUsize>,
+        /// sahte merkezin üyeleri
+        pub(super) uye: crate::uye::sahte::SahteMerkez,
     }
 
-    const MAC: &str = "aa:bb:cc:dd:ee:01";
-    const IP: &str = "10.50.0.23";
+    pub(super) const MAC: &str = "aa:bb:cc:dd:ee:01";
+    pub(super) const IP: &str = "10.50.0.23";
     const WALL0: f64 = 1_790_705_134.0; // 2026-09-29 21:05:34 +03
 
-    fn setup(tweak: impl FnOnce(&mut Config)) -> T {
+    pub(super) fn setup(tweak: impl FnOnce(&mut Config)) -> T {
         static N: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!("wfc-portal-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&root);
@@ -1791,33 +1984,35 @@ mod tests {
             uzak_key: root.join("etc/wg.key"),
             uzak_conf: root.join("etc/wfc.conf"),
         };
-        T { p, mono, wall, calls, sms: sms_log, cevap, kontrol, onayli, ag, root, internet, yoklama }
+        let uye = crate::uye::sahte::SahteMerkez::default();
+        p.uye_http = uye.http();
+        T { p, mono, wall, calls, sms: sms_log, cevap, kontrol, onayli, ag, root, internet, yoklama, uye }
     }
 
     impl T {
-        fn advance(&self, secs: f64) {
+        pub(super) fn advance(&self, secs: f64) {
             *self.mono.lock().unwrap() += secs;
             *self.wall.lock().unwrap() += secs;
         }
-        fn last_code(&self) -> String {
+        pub(super) fn last_code(&self) -> String {
             self.sms.lock().unwrap().last().unwrap().1.clone()
         }
-        fn sms_count(&self) -> usize {
+        pub(super) fn sms_count(&self) -> usize {
             self.sms.lock().unwrap().len()
         }
-        fn read(&self, rel: &str) -> String {
+        pub(super) fn read(&self, rel: &str) -> String {
             std::fs::read_to_string(self.root.join(rel)).unwrap_or_default()
         }
-        fn audit_text(&self) -> String {
+        pub(super) fn audit_text(&self) -> String {
             self.read("5651/gunluk/2026-09-29/denetim.csv")
         }
     }
 
-    fn form(pairs: &[(&str, &str)]) -> Form {
+    pub(super) fn form(pairs: &[(&str, &str)]) -> Form {
         pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
     }
 
-    fn good(phone: &str) -> Form {
+    pub(super) fn good(phone: &str) -> Form {
         form(&[("ad", "Ayşe"), ("soyad", "Yılmaz"), ("telefon", phone), ("sozlesme", "1"), ("riza", "1"), ("dst", "http://neverssl.com/")])
     }
 
@@ -2217,7 +2412,7 @@ mod tests {
     #[test]
     fn dil_baglantilari_dst_ve_kod_sayfasini_korur() {
         let t = setup(|_| {});
-        let base = t.p.base_url.clone();
+        let base = t.p.taban();
         let html = t.p.render(&t.p.home(IP, Some(MAC), "http://neverssl.com/a?b=1"));
         assert!(html.contains("<html lang=\"tr\">"));
         assert!(html.contains(&format!("href=\"{base}/?dil=en&amp;dst=http%3A%2F%2Fneverssl.com%2Fa%3Fb%3D1\"")));
@@ -2488,7 +2683,7 @@ mod tests {
         assert!(!t.p.render(&t.p.home(IP, Some(MAC), "")).contains("/misafir"));
         // otel / yurt açık: türe göre düğme, dst ve dil korunur
         let t = setup(otel("otel"));
-        let base = t.p.base_url.clone();
+        let base = t.p.taban();
         let html = t.p.render(&t.p.home(IP, Some(MAC), "http://a.com/"));
         assert!(html.contains(&format!("<a class=\"dugme\" href=\"{base}/misafir?dil=tr&amp;dst=http%3A%2F%2Fa.com%2F\">Otel misafiriyim</a>")), "{html}");
         assert!(t.p.render(&t.p.home_dil(IP, Some(MAC), "", Dil::En, false)).contains(">Hotel guest</a>"));
@@ -2704,7 +2899,12 @@ mod tests {
     }
 
     /// Gerçek HTTP katmanı (`handle`) üzerinden tek istek: portal 127.0.0.1'de dinler, istemci aynı makineden bağlanır.
-    fn http_istek(t: &T, server: &tiny_http::Server, istek: &str) -> String {
+    pub(super) fn http_istek(t: &T, server: &tiny_http::Server, istek: &str) -> String {
+        http_istek_g(t, server, istek, false)
+    }
+
+    /// `http_istek`; `guvenli`: istek HTTPS dinleyicisinden gelmiş gibi işlenir.
+    pub(super) fn http_istek_g(t: &T, server: &tiny_http::Server, istek: &str, guvenli: bool) -> String {
         use std::io::Write;
         let port = server.server_addr().to_ip().unwrap().port();
         let istek = istek.replace("{host}", &format!("127.0.0.1:{port}"));
@@ -2715,7 +2915,7 @@ mod tests {
             let _ = s.read_to_string(&mut cevap);
             cevap
         });
-        handle(&t.p, &RateLimiter::default(), server.recv().unwrap());
+        handle(&t.p, &RateLimiter::default(), server.recv().unwrap(), guvenli);
         istemci.join().unwrap()
     }
 
@@ -2891,7 +3091,7 @@ mod tests {
         // cevap: 5 sn'de bir yenilenen durum sayfası; parolalar ve kullanıcı adı cevapta ve denetimde yok
         let html = t.p.render(&pg);
         assert!(html.contains(KAYDEDILDI) && !html.contains("<form"), "{html}");
-        assert!(html.contains(&format!("<meta http-equiv=\"refresh\" content=\"5;url={}/servis?izle=1\">", t.p.base_url)), "{html}");
+        assert!(html.contains(&format!("<meta http-equiv=\"refresh\" content=\"5;url={}/servis?izle=1\">", t.p.http_taban())), "{html}");
         for gizli in ["yeni-parola-35", "eski-parola-77", AP_PAROLA, "5321234567"] {
             assert!(!html.contains(gizli) && !a.contains(gizli), "{gizli}");
         }
@@ -2919,8 +3119,8 @@ mod tests {
         // izleme: durum, 5 sn'de bir kendini yeniler, form yok (yalnızca durum: parola tanımlı olmasa da açılır)
         let html = t.servis_html(true);
         assert!(html.contains("Durum: Bağlanıyor\u{2026}") && !html.contains("<form"), "{html}");
-        assert!(html.contains(&format!("<meta http-equiv=\"refresh\" content=\"5;url={}/servis?izle=1\">", t.p.base_url)), "{html}");
-        assert!(html.contains(&format!("href=\"{}/servis\"", t.p.base_url)), "ayarları değiştir bağlantısı: {html}");
+        assert!(html.contains(&format!("<meta http-equiv=\"refresh\" content=\"5;url={}/servis?izle=1\">", t.p.http_taban())), "{html}");
+        assert!(html.contains(&format!("href=\"{}/servis\"", t.p.http_taban())), "ayarları değiştir bağlantısı: {html}");
     }
 
     #[test]
@@ -2935,7 +3135,7 @@ mod tests {
         let html = t.p.render(&pg);
         // tek form: servis parolası + panelle aynı PPPoE alanları (kayıtlı değerlerle; kayıtlı kullanıcı adı hariç) + Kaydet ve bağlan
         assert_eq!(html.matches("<form").count(), 1, "{html}");
-        assert!(html.contains(&format!("<form class=\"servis\" method=\"post\" action=\"{}/servis\">", t.p.base_url)), "{html}");
+        assert!(html.contains(&format!("<form class=\"servis\" method=\"post\" action=\"{}/servis\">", t.p.http_taban())), "{html}");
         assert!(html.contains(&crate::pppoe::servis_form_html(&kayitli, "")) && !html.contains("eski@isp"), "{html}");
         for ad in ["servis_parola", "pppoe_acik", "pppoe_kullanici", "pppoe_parola", "pppoe_vlan", "pppoe_oncelik", "pppoe_mtu", "pppoe_kimlik", "pppoe_ac_adi", "pppoe_servis_adi"] {
             assert_eq!(html.matches(&format!("name=\"{ad}\"")).count(), 1, "{ad}");
@@ -3306,5 +3506,218 @@ mod tests {
         let eski = |_: &[&str]| ortak::capture_timeout(&["sh", "-c", "exit 2"], 5);
         assert_eq!(internet_yokla(ag_toml, &sys, &eski, &durum_komutu, &|| true), Some(Durum::KabloYok));
         let _ = std::fs::remove_dir_all(&sys);
+    }
+
+    // ---------------------------------------------------------------- HTTPS (plan 2026-12-19-portal-https Task 4)
+    pub(super) const HTTPS_AD: &str = "abcdefghijklmnop.giris.wificorrect.com";
+
+    /// Portal 127.0.0.1'de: http dinleyicisi `server`, istemci aynı makineden (MAC kira dosyasından).
+    pub(super) fn https_setup(server: &tiny_http::Server) -> T {
+        let port = server.server_addr().to_ip().unwrap().port();
+        let mut t = setup(|c| {
+            c.main.router_ip = "127.0.0.1".into();
+            c.main.portal_port = port;
+            c.main.subnet = "127.0.0.0/8".into();
+        });
+        let kiralar = t.root.join("dnsmasq.leases");
+        std::fs::write(&kiralar, format!("4102444800 {MAC} 127.0.0.1 telefon *\n")).unwrap();
+        t.p.cfg.main.leases_file = kiralar.to_string_lossy().into();
+        t
+    }
+
+    pub(super) fn https_ac(t: &T) {
+        *t.p.https.write().unwrap() = Some(HTTPS_AD.into());
+    }
+
+    pub(super) fn get_istek(yol: &str, host: &str) -> String {
+        format!("GET {yol} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")
+    }
+
+    pub(super) fn post_istek(yol: &str, host: &str, govde: &str) -> String {
+        format!(
+            "POST {yol} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{govde}",
+            govde.len()
+        )
+    }
+
+    pub(super) fn konum(c: &str) -> &str {
+        c.lines().find_map(|l| l.strip_prefix("Location: ")).unwrap_or_else(|| panic!("Location yok: {c}"))
+    }
+
+    #[test]
+    fn https_yokken_taban_http() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        assert_eq!(t.p.taban(), t.p.http_taban());
+        let c = http_istek(&t, &server, &get_istek("/", "{host}"));
+        assert!(c.starts_with("HTTP/1.1 200") && c.contains(&format!("action=\"{}/kod-gonder\"", t.p.http_taban())), "{c}");
+        assert!(c.contains(&format!("form-action {}", t.p.http_taban())), "{c}");
+    }
+
+    #[test]
+    fn https_varken_http_yonlenir() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        https_ac(&t);
+        let k = format!("https://{HTTPS_AD}");
+        for (yol, hedef) in [
+            ("/", format!("{k}/")),
+            ("/?dst=http%3A%2F%2Fornek.com%2F&dil=en", format!("{k}/?dst=http%3A%2F%2Fornek.com%2F&dil=en")),
+            ("/misafir?dil=en", format!("{k}/misafir?dil=en")),
+            ("/bilinmeyen", format!("{k}/bilinmeyen")),
+        ] {
+            let c = http_istek(&t, &server, &get_istek(yol, "{host}"));
+            assert!(c.starts_with("HTTP/1.1 302"), "{yol}: {c}");
+            assert_eq!(konum(&c), hedef, "{yol}");
+        }
+        // telefonun "ağda oturum açın" denetimi (yabancı ad): gitmek istediği adresle https giriş sayfasına
+        let c = http_istek(&t, &server, &get_istek("/generate_204", "connectivitycheck.gstatic.com"));
+        assert_eq!(konum(&c), format!("{k}/?dst=http%3A%2F%2Fconnectivitycheck.gstatic.com%2Fgenerate_204"));
+    }
+
+    #[test]
+    fn https_varken_eski_http_form_islenmez() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        https_ac(&t);
+        let form = "ad=Ali&soyad=Veli&telefon=05321234567&sozlesme=1&riza=1&dil=en";
+        let c = http_istek(&t, &server, &post_istek("/kod-gonder", "{host}", form));
+        assert_eq!(konum(&c), format!("https://{HTTPS_AD}/?dil=en"));
+        let c = http_istek(&t, &server, &post_istek("/dogrula", "{host}", "kod=123456"));
+        assert_eq!(konum(&c), format!("https://{HTTPS_AD}/?sayfa=kod&dil=tr"));
+        assert!(t.sms.lock().unwrap().is_empty() && t.calls.lock().unwrap().is_empty());
+        assert!(!t.audit_text().contains("KOD_"), "{}", t.audit_text());
+    }
+
+    #[test]
+    fn https_host_ve_formlar() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        https_ac(&t);
+        let k = format!("https://{HTTPS_AD}");
+        for host in [HTTPS_AD.to_string(), format!("{HTTPS_AD}:443")] {
+            let c = http_istek_g(&t, &server, &get_istek("/", &host), true);
+            assert!(c.starts_with("HTTP/1.1 200"), "{c}");
+            assert!(c.contains(&format!("action=\"{k}/uye-giris\"")) && c.contains(&format!("form-action {k}")), "{c}");
+            assert!(c.contains(&format!("href=\"{k}/?dil=en")), "dil bağlantısı https: {c}");
+        }
+        // IP ya da başka adla gelen HTTPS isteği adıyla yeniden açılır
+        for host in ["127.0.0.1", "eskiadxxxxxxxxxx.giris.wificorrect.com", ""] {
+            let c = http_istek_g(&t, &server, &get_istek("/misafir", host), true);
+            assert_eq!(konum(&c), format!("{k}/"), "{host}");
+        }
+    }
+
+    #[test]
+    fn https_varken_servis_httpde() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        https_ac(&t);
+        t.ap_parola(AP_PAROLA);
+        t.internet_yok(Some(Durum::KimlikHatasi));
+        t.advance(10.0);
+        let h = t.p.http_taban();
+        let c = http_istek(&t, &server, &get_istek("/servis", "{host}"));
+        assert!(c.starts_with("HTTP/1.1 200") && c.contains(&format!("action=\"{h}/servis\"")) && c.contains(&format!("form-action {h}")), "{c}");
+        // https'ten istenirse http adresine
+        let c = http_istek_g(&t, &server, &get_istek("/servis?izle=1", HTTPS_AD), true);
+        assert_eq!(konum(&c), format!("{h}/servis?izle=1"));
+        // giriş sayfası (https) internet yok uyarısında Servis'e http ile bağlanır
+        let c = http_istek_g(&t, &server, &get_istek("/", HTTPS_AD), true);
+        assert!(c.starts_with("HTTP/1.1 200") && c.contains(UYARI), "{c}");
+    }
+
+    /// Geçici dizinde kendinden imzalı, cihazın yazdığı biçimde etkin çift (`sertifika::etkin` okur).
+    fn sertifika_kur(kok: &Path) -> crate::sertifika::Yollar {
+        let d = kok.join("sertifika");
+        std::fs::create_dir_all(d.join("1")).unwrap();
+        let (a, z) = (d.join("1/anahtar.pem"), d.join("1/zincir.pem"));
+        let o = std::process::Command::new("openssl")
+            .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "30"])
+            .args(["-keyout", &a.to_string_lossy(), "-out", &z.to_string_lossy(), "-subj", &format!("/CN={HTTPS_AD}")])
+            .args(["-addext", &format!("subjectAltName=DNS:{HTTPS_AD}")])
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        std::fs::write(d.join("1/ad"), HTTPS_AD).unwrap();
+        std::os::unix::fs::symlink("1", d.join("etkin")).unwrap();
+        crate::sertifika::Yollar { dizin: d, dnsmasq: kok.join("giris-adi.conf") }
+    }
+
+    /// curl ile HTTPS isteği (sertifika denetimsiz): "kod yönlendirme" ya da hata.
+    fn curl_https(port: u16, host: &str) -> String {
+        let o = std::process::Command::new("curl")
+            .args(["-sk", "--max-time", "5", "-o", "/dev/null", "-w", "%{http_code} %{redirect_url}", "-H", &format!("Host: {host}")])
+            .arg(format!("https://127.0.0.1:{port}/"))
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&o.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn https_sertifika_sonradan_acilir() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        let kok = t.root.clone();
+        let p = Arc::new(t.p);
+        let per_ip = Arc::new(RateLimiter::default());
+        let y = crate::sertifika::Yollar { dizin: kok.join("sertifika"), dnsmasq: kok.join("giris-adi.conf") };
+        // sertifika yokken açılmaz, portal http'de kalır
+        assert_eq!(https_yokla(&p, &per_ip, &y, "127.0.0.1:0"), None);
+        assert!(p.https_adi().is_none());
+        let y = sertifika_kur(&kok);
+        let port = https_yokla(&p, &per_ip, &y, "127.0.0.1:0").expect("https açılmalı");
+        assert_eq!(p.https_adi().as_deref(), Some(HTTPS_AD));
+        assert_eq!(p.taban(), format!("https://{HTTPS_AD}"));
+        // bir kez açılır
+        assert_eq!(https_yokla(&p, &per_ip, &y, "127.0.0.1:0"), None);
+        // gerçek TLS: cihazın adıyla giriş sayfası, başka adla yönlendirme
+        assert_eq!(curl_https(port, HTTPS_AD), "200");
+        assert_eq!(curl_https(port, "127.0.0.1"), format!("302 https://{HTTPS_AD}/"));
+        let _ = std::fs::remove_dir_all(&kok);
+    }
+
+    #[test]
+    fn https_bozuk_baglantilar_http_durdurmaz() {
+        use std::io::Write;
+        let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
+        let http_port = server.server_addr().to_ip().unwrap().port();
+        let t = https_setup(&server);
+        let kok = t.root.clone();
+        let p = Arc::new(t.p);
+        let per_ip = Arc::new(RateLimiter::default());
+        drop(isciler(server, p.clone(), per_ip.clone(), false, 8));
+        let y = sertifika_kur(&kok);
+        let port = https_yokla(&p, &per_ip, &y, "127.0.0.1:0").unwrap();
+        // 20 sessiz bağlantı (el sıkışmada susan istemci) ve 20 TLS olmayan çöp
+        let mut acik = vec![];
+        for i in 0..40 {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            if i % 2 == 1 {
+                let _ = s.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n\x00\xff\x16\x03");
+            }
+            acik.push(s);
+        }
+        let bas = std::time::Instant::now();
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", http_port)).unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        s.write_all(get_istek("/", &format!("127.0.0.1:{http_port}")).as_bytes()).unwrap();
+        let mut c = String::new();
+        let _ = s.read_to_string(&mut c);
+        assert!(c.starts_with("HTTP/1.1 302") && bas.elapsed().as_secs_f64() < 2.0, "{c}");
+        assert_eq!(konum(&c), format!("https://{HTTPS_AD}/"));
+        // https de hizmet vermeye devam eder. tiny_http 0.12 TaskPool yarışı: uyanmakta olan iş parçacığını boşta sayar, onlarca bağlantı aynı
+        // anda gelince bir istek sessiz bir bağlantının arkasında kalabiliyor (~%1); sayfayı yenileyen kişi yanıt alır.
+        assert!((0..3).any(|_| curl_https(port, HTTPS_AD) == "200"));
+        drop(acik);
+        let _ = std::fs::remove_dir_all(&kok);
+    }
+
+    #[test]
+    fn guvenlik_duvari_misafire_443() {
+        let nft = include_str!("../deploy/debian/etc/wificorrect/guvenlik.nft");
+        assert!(nft.lines().any(|l| l.trim() == "iifname \"br-hotspot\" tcp dport { 53, 443, 8080 } accept"));
+        let portlar = |l: &str| l.split(|c: char| !c.is_ascii_digit()).any(|s| s == "443"); // 8443 (yönetim) sayılmaz
+        assert!(!nft.lines().any(|l| l.contains("$WAN") && portlar(l)), "443 internete açılmaz");
     }
 }

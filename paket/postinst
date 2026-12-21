@@ -8,6 +8,8 @@ install -d -m 755 /var/lib/wificorrect
 [ -e /etc/wificorrect/yasak-siteler.conf ] || : > /etc/wificorrect/yasak-siteler.conf
 # hazır engel listeleri (dnsmasq servers-file): dosya yoksa dnsmasq açılmaz; liste-uygula / liste-guncelle doldurur
 [ -e /etc/wificorrect/hazir-liste.conf ] || install -m 644 /dev/null /etc/wificorrect/hazir-liste.conf
+# giriş sayfasının HTTPS adı (dnsmasq conf-file): aynı nedenle; ctl sertifika doldurur
+[ -e /etc/wificorrect/giris-adi.conf ] || install -m 644 /dev/null /etc/wificorrect/giris-adi.conf
 /usr/local/bin/wificorrect ctl ag-ilk || echo "wificorrect: ağ rolleri belirlenemedi; panel → Portlar" >&2
 systemctl mask hostapd.service >/dev/null 2>&1 || true
 systemctl disable nftables.service >/dev/null 2>&1 || true

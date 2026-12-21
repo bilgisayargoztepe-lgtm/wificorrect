@@ -34,6 +34,9 @@ pub const RAPOR_SN: f64 = 900.0;
 pub const SMS_BEKLE_SN: f64 = 600.0;
 /// Kapanan sorun bu kadar temiz kalmadan "düzeldi" denmez; içinde dönerse aynı olay (titreme).
 pub const TEKRAR_SN: f64 = 600.0;
+/// Giriş sertifikası uyarı eşikleri (gün)
+const SERTIFIKA_GUN: i64 = 20;
+const SERTIFIKA_KRITIK_GUN: i64 = 7;
 pub const DISK_ESIK: i64 = 90;
 pub const LISANS_GUN: i64 = 15;
 /// wc-durum 5 dk'da bir yazar; daha eskiyse el sıkışmalar bilinmez.
@@ -199,6 +202,17 @@ pub fn sorunlar(
         if let Some(d) = rapor.and_then(|r| r.get("disk_yuzde")).filter(|d| d.is_i64() || d.is_u64()).and_then(Value::as_i64) {
             if d >= DISK_ESIK {
                 out.push(satir("disk_dolu", format!("Disk dolu (%{d})"), "uyari"));
+            }
+        }
+        // giriş sayfasının sertifikası: 30 gün kala her gece yenilenir; 20 günün altına düştüyse yenileme çalışmıyor demektir.
+        // 7 günde ikinci, ayrı türde bir satır açılır: ilki açık kalır ("düzeldi" SMS'i gitmez), kritik SMS yeniden gider.
+        if let Some(gun) = rapor.and_then(|r| r.get("sertifika_gun")).and_then(Value::as_i64) {
+            let metin = if gun < 0 { "Giriş sertifikasının süresi doldu".to_string() } else { format!("Giriş sertifikası {gun} gün sonra bitiyor") };
+            if gun <= SERTIFIKA_GUN {
+                out.push(satir("sertifika_bitiyor", metin.clone(), "uyari"));
+            }
+            if gun <= SERTIFIKA_KRITIK_GUN {
+                out.push(satir("sertifika_bitti", metin, "kritik"));
             }
         }
         if rapor.and_then(|r| r.get("sms_sorunu")).is_some_and(py_dogru) || sms_hatali(sms_son, simdi) {
@@ -579,7 +593,13 @@ pub fn main_ile(db: &Path, durum_yolu: &Path, t: &dyn Tasiyici, saat: Saat, tur:
 
 pub fn main_uretim() -> i32 {
     let saat: Saat = Arc::new(ortak::simdi);
-    let tur = |v: &Veri, d: &Value, t: &dyn Tasiyici, simdi: f64| calistir(v, d, t, simdi, Path::new(crate::listeler::DIZIN));
+    let tur = |v: &Veri, d: &Value, t: &dyn Tasiyici, simdi: f64| {
+        // üye temizliği izlemeyi durdurmasın: hatası yalnızca günlüğe yazılır, ertesi gün yeniden denenir
+        if let Err(h) = crate::uye::gunluk_temizlik(v) {
+            crate::ortak::stderr_yaz(&format!("uye temizligi: {h}"));
+        }
+        calistir(v, d, t, simdi, Path::new(crate::listeler::DIZIN))
+    };
     main_ile(Path::new(crate::merkez::DB), Path::new(crate::durum::DURUM), &ortak::Curl, saat, &tur)
 }
 

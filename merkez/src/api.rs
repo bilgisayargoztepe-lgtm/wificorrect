@@ -13,9 +13,11 @@ use crate::kuyruk;
 use crate::listeler;
 use crate::merkez::Uygulama;
 use crate::netgsm;
+use crate::sertifika;
 use crate::ortak::{py_dogru, py_str, py_yazdirilabilir, Tasiyici};
 use crate::surumler;
 use crate::twilio;
+use crate::uye;
 use crate::veri::{py_json, Hata, Musteri, Saat, Sonuc, Veri};
 use crate::web::{hata_yaniti, Istek, Yanit};
 
@@ -29,6 +31,8 @@ pub const SMS_GUNLUK_SINIR: i64 = 300;
 pub const SMS_YABANCI_SINIR: i64 = 20;
 /// `sms_sayac`'ta yabancı numara sayacının gün anahtarı eki.
 pub const YABANCI_SAYAC: &str = "/yabanci";
+/// Üye uçları: cihaz başına dakikada istek.
+pub const UYE_DAKIKA_SINIRI: usize = 60;
 
 pub const SAGLIK_SERVISLER: [&str; 5] = ["portal", "panel", "kaydedici", "dnsmasq", "guvenlik"];
 pub const SAGLIK_BOOL: [&str; 4] = ["kayit_boslugu_1s", "wan", "sms_sorunu", "hiz_hata"];
@@ -57,6 +61,10 @@ fn hata(durum: u16, kod: &str, metin: &str) -> Yanit {
 
 fn gecersiz() -> Yanit {
     hata(400, "gecersiz", "Geçersiz istek.")
+}
+
+fn cok_istek() -> Yanit {
+    hata(429, "hiz", "Çok fazla istek, biraz sonra tekrar deneyin.")
 }
 
 fn taninmadi() -> Yanit {
@@ -185,6 +193,9 @@ pub fn saglik_temizle(r: &Value) -> Option<Value> {
             t.insert(alan.into(), json!(d));
         }
     }
+    if let Some(g) = r.get("sertifika_gun").filter(|g| g.is_null() || g.as_i64().is_some_and(|g| (-3650..=3650).contains(&g))) {
+        t.insert("sertifika_gun".into(), g.clone());
+    }
     Some(Value::Object(t))
 }
 
@@ -197,6 +208,7 @@ pub struct Api {
     saat: Saat,
     pub surum_dizini: PathBuf,
     pub liste_dizini: PathBuf,
+    pub sertifika_yollari: sertifika::Yollar,
     kuyruk_ekle: KuyrukEkle,
     kuyruk_bekle: KuyrukBekle,
     kilit: GirisKilidi,
@@ -206,6 +218,8 @@ pub struct Api {
     yeni_kimlik_hiz: HizSiniri,
     /// Reddedilen bildirim/bağlama hareket satırı: kimlik başına saatte bir (kapma girişimi görünsün, tablo şişmesin).
     red_hiz: HizSiniri,
+    uye_hiz: HizSiniri,
+    uye_kilit: uye::ParolaKilidi,
     /// NetGSM/Twilio isteği (testte sahte; üretimde curl, `WC_TEST=1` altında reddedilir).
     pub sms_tasiyici: Arc<dyn Tasiyici>,
 }
@@ -218,6 +232,7 @@ impl Api {
             saat,
             surum_dizini: PathBuf::from(surumler::DIZIN),
             liste_dizini: PathBuf::from(listeler::DIZIN),
+            sertifika_yollari: sertifika::Yollar::uretim(),
             kuyruk_ekle,
             kuyruk_bekle,
             kilit: GirisKilidi::default(),
@@ -225,6 +240,8 @@ impl Api {
             bekleme_hiz: HizSiniri::new(3, 60.0),
             yeni_kimlik_hiz: HizSiniri::new(10, 3600.0),
             red_hiz: HizSiniri::new(1, 3600.0),
+            uye_hiz: HizSiniri::new(UYE_DAKIKA_SINIRI, 60.0),
+            uye_kilit: uye::ParolaKilidi::default(),
             // testte varsayılan: istek gitmemeli (gerçek SMS asla); sahte taşıyıcı açıkça verilir
             #[cfg(test)]
             sms_tasiyici: Arc::new(crate::test_yardim::AgYok),
@@ -280,7 +297,7 @@ impl Api {
     }
 
     pub fn isle(&self, i: &Istek) -> Sonuc<Yanit> {
-        const UCLAR: [&str; 10] = [
+        const UCLAR: [&str; 15] = [
             "/api/giris",
             "/api/eslesme",
             "/api/parola",
@@ -291,6 +308,11 @@ impl Api {
             "/api/liste",
             "/api/bekliyor",
             "/api/bagla",
+            "/api/sertifika",
+            "/api/uye-giris",
+            "/api/uye-tamam",
+            "/api/uyeler",
+            "/api/uye-sil",
         ];
         if i.yontem != "POST" || !UCLAR.contains(&i.yol.as_str()) {
             return Ok(hata(404, "yok", "Bulunamadı."));
@@ -298,8 +320,10 @@ impl Api {
         if i.govde.chars().count() > GOVDE_SINIRI {
             return Ok(hata(413, "gecersiz", "İstek çok büyük."));
         }
-        if !self.hiz.izin(&i.ip, self.simdi()) {
-            return Ok(hata(429, "hiz", "Çok fazla istek, biraz sonra tekrar deneyin."));
+        // üye uçları cihaz başına sayılır (`uye_cihazi`): bütün kafe tek IP'dir ve her giriş birkaç istektir
+        let uye_ucu = i.yol.starts_with("/api/uye");
+        if !uye_ucu && !self.hiz.izin(&i.ip, self.simdi()) {
+            return Ok(cok_istek());
         }
         let b: Value = match serde_json::from_str(&i.govde) {
             Ok(v @ Value::Object(_)) => v,
@@ -315,7 +339,9 @@ impl Api {
             "/api/sms" => self.sms(&b),
             "/api/sms-dogrula" => self.sms_dogrula(&b),
             "/api/liste" => self.liste(&b),
+            "/api/sertifika" => self.sertifika(&b),
             "/api/bekliyor" => self.bekliyor(&b, ip),
+            _ if uye_ucu => self.uye(&i.yol, &b, ip),
             _ => self.bagla(&b, ip),
         }
     }
@@ -424,7 +450,6 @@ impl Api {
         }
         let (kimlik, sir, wg, ssh, mac) = (kimlik.unwrap_or(""), sir.unwrap_or(""), wg.unwrap_or(""), ssh.unwrap_or(""), mac.unwrap_or(""));
         let simdi = self.simdi();
-        let cok_istek = || hata(429, "hiz", "Çok fazla istek, biraz sonra tekrar deneyin.");
         if !self.bekleme_hiz.izin(kimlik, simdi) {
             return Ok(cok_istek());
         }
@@ -728,6 +753,99 @@ impl Api {
         })
     }
 
+    /// Giriş sayfası sertifikası: CSR'siz istek cihazın adını döner; CSR yalnızca o ad içinse kabul edilir.
+    fn sertifika(&self, b: &Value) -> Sonuc<Yanit> {
+        let Some(c) = self.cihaz(b)? else { return Ok(taninmadi()) };
+        if c.durum != "bagli" || !self.veri.hizmet_acik(&self.musteri(c.musteri)?) {
+            return Ok(hata(403, "yetki", "Bu işlem için yetkiniz yok."));
+        }
+        let ad = self.veri.sertifika_adi(c.id)?;
+        if b.get("csr").is_none() {
+            return Ok(json(200, &json!({"sonuc": "ad", "ad": ad})));
+        }
+        let Some(csr) = dize(b, "csr").filter(|s| sertifika::csr_adi(s).as_deref() == Some(ad.as_str())) else { return Ok(gecersiz()) };
+        let cevap = sertifika::iste(&self.veri, &self.sertifika_yollari, c.id, &ad, csr, self.simdi())?.map_err(|h| db_hatasi("sertifika isteği", h))?;
+        Ok(json(200, &match cevap {
+            sertifika::Cevap::Tamam(zincir) => json!({"sonuc": "tamam", "zincir": zincir}),
+            sertifika::Cevap::Bekliyor => json!({"sonuc": "bekliyor"}),
+            sertifika::Cevap::Red => json!({"sonuc": "hata", "kod": "red"}),
+        }))
+    }
+
+    // --- misafir üyeliği (spec 2026-12-19). İşletme numarası istekten okunmaz, cihaz anahtarından bulunur ---
+    fn uye(&self, yol: &str, b: &Value, ip: &str) -> Sonuc<Yanit> {
+        let Some(c) = self.cihaz(b)? else {
+            // anahtarı bilinmeyen istek IP sınırında kalır
+            return Ok(if self.hiz.izin(ip, self.simdi()) { taninmadi() } else { cok_istek() });
+        };
+        if !self.uye_hiz.izin(&c.id.to_string(), self.simdi()) {
+            return Ok(cok_istek());
+        }
+        if c.durum != "bagli" || !self.veri.hizmet_acik(&self.musteri(c.musteri)?) {
+            return Ok(hata(403, "yetki", "Bu işlem için yetkiniz yok."));
+        }
+        let m = c.musteri;
+        if yol == "/api/uyeler" {
+            let ara: String = metin(b.get("ara")).chars().take(60).collect();
+            let sayfa = b.get("sayfa").and_then(Value::as_i64).unwrap_or(1);
+            let (uyeler, toplam) = self.veri.uyeler(m, &ara, sayfa)?;
+            let uyeler: Vec<Value> = uyeler
+                .into_iter()
+                .map(|u| json!({"telefon": u.telefon, "ad": u.ad, "soyad": u.soyad, "olusturma": u.olusturma, "son_giris": u.son_giris}))
+                .collect();
+            return Ok(json(200, &json!({"sonuc": "tamam", "uyeler": uyeler, "toplam": toplam})));
+        }
+        let Some(tel) = dize(b, "telefon").filter(|t| (8..=15).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit())) else {
+            return Ok(gecersiz());
+        };
+        match yol {
+            "/api/uye-giris" => self.uye_giris(m, tel, b),
+            "/api/uye-tamam" => self.uye_tamam(m, tel, b),
+            _ => Ok(json(200, &json!({"sonuc": if self.veri.uye_sil(m, tel)? { "silindi" } else { "yok" }}))),
+        }
+    }
+
+    /// Parola denetimi (SMS'ten önce). Üye olmayan numara da aynı cevabı alır ve aynı sayılır.
+    fn uye_giris(&self, m: i64, tel: &str, b: &Value) -> Sonuc<Yanit> {
+        let Some(parola) = dize(b, "parola").filter(|p| p.chars().count() <= uye::PAROLA_EN_COK) else { return Ok(gecersiz()) };
+        if let Err(dakika) = self.uye_kilit.dene(m, tel, self.simdi()) {
+            return Ok(json(200, &json!({"sonuc": "kilitli", "dakika": dakika})));
+        }
+        if !self.veri.uye_parola_dogru(m, tel, parola)? {
+            return Ok(json(200, &json!({"sonuc": "hatali"})));
+        }
+        self.uye_kilit.ac(m, tel);
+        Ok(json(200, &json!({"sonuc": "tamam"})))
+    }
+
+    /// Numara SMS koduyla doğrulandıktan sonra: üyelik, giriş ya da yeni parola.
+    fn uye_tamam(&self, m: i64, tel: &str, b: &Value) -> Sonuc<Yanit> {
+        let parola = dize(b, "parola").filter(|p| uye::parola_uygun(p));
+        let kisi = |sonuc: &str, u: Option<uye::Uye>| match u {
+            Some(u) => json(200, &json!({"sonuc": sonuc, "ad": u.ad, "soyad": u.soyad})),
+            None => json(200, &json!({"sonuc": "yok"})),
+        };
+        match dize(b, "amac") {
+            Some("giris") => Ok(kisi("tamam", self.veri.uye_giris(m, tel)?)),
+            Some("parola") => {
+                let Some(parola) = parola else { return Ok(gecersiz()) };
+                let u = self.veri.uye_parola_koy(m, tel, parola)?;
+                self.uye_kilit.ac(m, tel);
+                Ok(kisi("tamam", u))
+            }
+            Some("kayit") => {
+                let ad = |alan| Some(metin(b.get(alan)).trim().to_string()).filter(|a| (1..=uye::AD_EN_COK).contains(&a.chars().count()));
+                let onay = dize(b, "onay_metin").filter(|o| o.len() == 64 && o.bytes().all(|c| c.is_ascii_hexdigit()));
+                let (Some(parola), Some(ad), Some(soyad), Some(onay)) = (parola, ad("ad"), ad("soyad"), onay) else { return Ok(gecersiz()) };
+                Ok(match self.veri.uye_kaydet(m, tel, &ad, &soyad, parola, onay)? {
+                    uye::Kayit::Yeni => json(200, &json!({"sonuc": "yeni", "ad": ad, "soyad": soyad})),
+                    uye::Kayit::Zaten(u) => kisi("zaten", Some(u)),
+                })
+            }
+            _ => Ok(gecersiz()),
+        }
+    }
+
     /// Hazır engel listesi (gzip, düz metnin sha256'sı sağlık cevabında). Yalnızca bağlı ve hizmeti açık cihaza.
     fn liste(&self, b: &Value) -> Sonuc<Yanit> {
         let Some(c) = self.cihaz(b)? else { return Ok(taninmadi()) };
@@ -761,3 +879,7 @@ pub(crate) mod testler;
 #[cfg(test)]
 #[path = "api_sms_testler.rs"]
 mod sms_testler;
+
+#[cfg(test)]
+#[path = "api_uye_testler.rs"]
+mod uye_testler;

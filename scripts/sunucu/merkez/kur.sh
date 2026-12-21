@@ -34,7 +34,7 @@ GERI=$VERI/geri-donus
 GERI_KUR=$GERI/kur.sh
 GD= GERI_TUZAK=0 YEDEK_TMP=
 SON_GERI=$GERI/son-geri-donus.txt
-ZAMANLAYICILAR="wc-kuyruk.path wc-durum.timer wc-istatistik.timer wc-saglik.timer wc-listeler.timer wc-surumler.timer"
+ZAMANLAYICILAR="wc-kuyruk.path wc-durum.timer wc-istatistik.timer wc-saglik.timer wc-listeler.timer wc-surumler.timer wc-sertifika.path"
 
 # --- yardımcılar -----------------------------------------------------------------------------------------------------
 # yönetim sayfası 200 vermeli (~20 sn yeniden denenir; her deneme en çok 5 sn sürer)
@@ -63,7 +63,7 @@ dosya_koy() {
 # bir geri dönüş dizinindeki dosyaları yerlerine koyar, servisleri yeniden başlatır, sağlığı denetler.
 # Dosya/komut başına hatalar sayılır ve sonunda bildirilir (set -e'ye güvenilmez: EXIT tuzağından da çağrılır).
 geri_don_uygula() {
-  local dizin=$1 f ad hata=0
+  local dizin=$1 f ad z acilacak= hata=0
   [ -d "$dizin" ] || { echo "HATA: geri dönüş dizini yok: $dizin" >&2; return 1; }
   echo "geri dönüş: $dizin"
   for f in "$dizin"/*; do
@@ -84,8 +84,10 @@ geri_don_uygula() {
     else echo "HATA: $IKILI silinemedi" >&2; hata=$((hata + 1)); fi
   fi
   systemctl daemon-reload || { echo "HATA: daemon-reload" >&2; hata=$((hata + 1)); }
+  # yeni eklenen birim, dosyası konmadan kesilen kurulumda yoktur: yalnızca var olanlar açılır
+  for z in $ZAMANLAYICILAR; do if [ -f "$BIRIMLER/$z" ]; then acilacak="$acilacak $z"; fi; done
   # shellcheck disable=SC2086
-  systemctl enable -q --now $ZAMANLAYICILAR || { echo "HATA: zamanlayıcılar etkinleştirilemedi" >&2; hata=$((hata + 1)); }
+  [ -z "$acilacak" ] || systemctl enable -q --now $acilacak || { echo "HATA: zamanlayıcılar etkinleştirilemedi" >&2; hata=$((hata + 1)); }
   systemctl enable -q wc-merkez || { echo "HATA: wc-merkez enable" >&2; hata=$((hata + 1)); }
   systemctl restart wc-merkez || { echo "HATA: wc-merkez restart" >&2; hata=$((hata + 1)); }
   echo "wc-merkez $(systemctl is-active wc-merkez), kuyruk $(systemctl is-active wc-kuyruk.path)"
@@ -215,17 +217,27 @@ sed -i 's/\r$//' ./*.service ./*.timer ./*.path ./*.conf Caddyfile hotspot-arsiv
 command -v caddy >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q caddy >/dev/null
 command -v fail2ban-client >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q fail2ban >/dev/null
 command -v curl >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q curl >/dev/null
+# certbot: cihazların giriş sayfası sertifikaları (wc-sertifika). Kurulamazsa canlıda hiçbir şey değişmeden durulur. Paketin
+# kendi zamanlayıcısı gereksizdir (yenilemeyi cihaz ister); certbot sunucuda zaten varsa başkasınındır, ona dokunulmaz.
+if ! command -v certbot >/dev/null; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q certbot >/dev/null \
+    || { echo "HATA: certbot kurulamadı; kurulum durdu (canlı merkez değişmedi)" >&2; GERI_TUZAK=0; [ -z "$GD" ] || rm -rf "$GD"; exit 1; }
+  systemctl disable -q --now certbot.timer || true
+fi
 caddy_dogrula || { GERI_TUZAK=0; [ -z "$GD" ] || rm -rf "$GD"; exit 1; }
 id wcpanel >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin wcpanel
 install -d -m 755 $VERI $VERI/istatistik
 install -d -o root -g wcpanel -m 750 $VERI/detay $VERI/kuyruk-sonuc $VERI/rapor
 install -d -m 700 $VERI/rapor-ham   # takma kimlikli ham özetler + sır: yalnızca root
 install -d -o wcpanel -g wcpanel -m 700 $VERI/merkez $VERI/kuyruk
+install -d -o wcpanel -g wcpanel -m 755 $VERI/sertifika $VERI/sertifika/webroot
+install -d -o wcpanel -g wcpanel -m 700 $VERI/sertifika/istek $VERI/sertifika/sonuc $VERI/sertifika/certbot
 dosya_koy 755 "$PAKET_IKILI" "$IKILI"
 dosya_koy 755 "$SUNUCU_BETIGI" "$SUNUCU"
 install -m 644 wc-merkez.service wc-kuyruk.path wc-kuyruk.service wc-durum.service wc-durum.timer \
   wc-istatistik.service wc-istatistik.timer wc-saglik.service wc-saglik.timer \
-  wc-listeler.service wc-listeler.timer wc-surumler.service wc-surumler.timer $BIRIMLER/
+  wc-listeler.service wc-listeler.timer wc-surumler.service wc-surumler.timer \
+  wc-sertifika.service wc-sertifika.path $BIRIMLER/
 if [ -f /etc/caddy/Caddyfile ]; then
   [ -e /etc/caddy/Caddyfile.eski ] || cp -p /etc/caddy/Caddyfile /etc/caddy/Caddyfile.eski
   cp -p /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.yedek-$(date +%Y%m%d-%H%M%S)"

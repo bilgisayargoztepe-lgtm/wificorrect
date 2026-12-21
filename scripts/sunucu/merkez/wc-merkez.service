@@ -13,7 +13,7 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-ReadWritePaths=/var/lib/wificorrect/merkez /var/lib/wificorrect/kuyruk
+ReadWritePaths=/var/lib/wificorrect/merkez /var/lib/wificorrect/kuyruk /var/lib/wificorrect/sertifika
 InaccessiblePaths=/srv
 # takma kimlikli ham özetler ve sırrı yalnızca root (wc-istatistik) içindir; dizin yoksa birim yine açılır
 InaccessiblePaths=-/var/lib/wificorrect/rapor-ham

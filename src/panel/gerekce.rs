@@ -12,15 +12,18 @@ const ONERILER: &[&str] = &["Emniyet / savcılık talebi", "Müşteri şikâyeti
 /// aranan değer girmez (yalnızca yol).
 pub(super) fn needs_reason(req: &Req) -> bool {
     match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/kayitlar/gun" | "/kayitlar/dosya" | "/kayitlar/indir" | "/kayitlar/gun-indir" | "/kullanicilar" | "/kullanici" | "/talep/paket") => true,
+        ("GET", "/kayitlar/gun" | "/kayitlar/dosya" | "/kayitlar/indir" | "/kayitlar/gun-indir" | "/kullanicilar" | "/kullanici" | "/uyeler" | "/talep/paket") => true,
         ("GET", "/ara") => req.query.get("q").is_some_and(|t| !t.trim().is_empty()),
-        ("POST", "/kullanicilar" | "/talep" | "/kayitlar/dosya") => true, // boş talep formu (GET) gerekçesiz açılır, arama gerekçe ister
+        ("POST", "/kullanicilar" | "/uyeler" | "/uyeler/sil" | "/talep" | "/kayitlar/dosya") => true, // boş talep formu (GET) gerekçesiz açılır, arama gerekçe ister
         _ => false,
     }
 }
 
 /// Dönülecek adres (yalnızca bu paneldeki bir yol; başka siteye yönlendirme yok).
 fn return_path(req: &Req) -> String {
+    if req.path.starts_with("/uyeler") {
+        return super::uye_sayfasi::ILK_SAYFA.into(); // silme formunun adresi açılmaz; sorgulu adres listeyi doğrudan açar
+    }
     let mut q: Vec<(&String, &String)> = req.query.iter().collect();
     q.sort();
     let qs: Vec<String> = q.iter().map(|(k, v)| format!("{}={}", pct(k), pct(v))).collect();

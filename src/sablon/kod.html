@@ -1,5 +1,5 @@
 <h1>$m_kod_baslik</h1>
-<p>$m_kod_aciklama</p>
+<p>$m_kod_aciklama $adim</p>
 <p class="hata genel">$hata</p>
 <p class="not">$not</p>
 <form method="post" action="$portal/dogrula">
@@ -9,4 +9,4 @@
 <button type="submit">$m_dogrula</button>
 </form>
 <form method="post" action="$portal/tekrar-gonder"><input type="hidden" name="dil" value="$dil_kod"><button type="submit" class="ikincil">$m_tekrar_gonder</button></form>
-<p class="not"><a href="$portal/?dil=$dil_kod">$m_numara_degistir</a></p>
+<p class="not"><a href="$portal$geri_yol?dil=$dil_kod">$m_numara_degistir</a></p>

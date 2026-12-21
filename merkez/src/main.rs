@@ -23,11 +23,13 @@ mod ozet;
 mod rapor;
 mod raporlar;
 mod saglik;
+mod sertifika;
 mod sunucu;
 mod surumler;
 #[cfg(test)]
 mod test_yardim;
 mod twilio;
+mod uye;
 mod veri;
 mod web;
 mod yonetici;
@@ -45,12 +47,13 @@ fn main() {
         Some("listeler") => std::process::exit(listeler::main_uretim()),
         Some("surumler") => std::process::exit(surumler::main_uretim(&args[1..])),
         Some("yonetici") => std::process::exit(yonetici::main_uretim(&args[1..])),
+        Some("sertifika") => std::process::exit(sertifika::main_uretim()),
         Some("durum") => std::process::exit(durum::main_uretim()),
         Some("saglik") => std::process::exit(saglik::main_uretim()),
         Some("veritabani-denetle") => std::process::exit(denetle::main_uretim(&args[1..])),
         Some("veritabani-yedekle") => std::process::exit(denetle::yedekle_main(&args[1..])),
         _ => {
-            crate::ortak::stderr_yaz("Kullanım: wificorrect-merkez surum|sunucu|kuyruk|istatistik|listeler|surumler|yonetici|durum|saglik|veritabani-denetle|veritabani-yedekle");
+            crate::ortak::stderr_yaz("Kullanım: wificorrect-merkez surum|sunucu|kuyruk|istatistik|listeler|surumler|sertifika|yonetici|durum|saglik|veritabani-denetle|veritabani-yedekle");
             std::process::exit(2);
         }
     }

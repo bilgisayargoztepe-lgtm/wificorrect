@@ -105,3 +105,17 @@ ap.wificorrect.com {
 		-Server
 	}
 }
+
+# Cihazların misafir giriş sayfası adları (spec 2026-12-19): misafir ağında ad cihazın kendisine çözülür; dışarıda buraya
+# gelir ve yalnızca Let's Encrypt HTTP-01 doğrulaması sunulur. "http://": Caddy bu adlar için kendisi sertifika almaz.
+# DNS: *.giris.wificorrect.com A → merkezin dış IP'si.
+http://*.giris.wificorrect.com {
+	handle /.well-known/acme-challenge/* {
+		root * /var/lib/wificorrect/sertifika/webroot
+		file_server
+	}
+	handle {
+		respond 404
+	}
+	header -Server
+}

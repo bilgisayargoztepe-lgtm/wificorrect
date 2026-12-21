@@ -47,6 +47,8 @@ pub(crate) fn ap_parola_oku(v: &Value) -> Option<String> {
 
 /// (yol, JSON gövde) → (HTTP durumu, gövde). Err: merkeze ulaşılamadı.
 pub type Http = dyn Fn(&str, &str) -> Result<(u16, String), String> + Send + Sync;
+/// `Http`, ödünç alan kapanışlar için (testte sahte merkez kendi durumunu ödünç alır); `&Http` buna kendiliğinden uyar.
+pub type HttpOdunc<'a> = dyn Fn(&str, &str) -> Result<(u16, String), String> + Send + Sync + 'a;
 
 /// Gerçek istemci: curl, sertifika doğrulanır, gövde (parola, cihaz anahtarı) standart girdiden gelir, komut satırında
 /// görünmez. Toplam süre `max_sn` (varsayılan 25 sn: merkez ilk girişte kuyruğu en çok 15 sn bekler; panelin işçileri uzun
@@ -250,7 +252,7 @@ pub fn hata(v: &Value) -> Option<(String, String)> {
     Some((metin(v, "hata")?, metin(v, "kod").unwrap_or_default()))
 }
 
-pub fn cagir(http: &Http, yol: &str, govde: &Value) -> Result<(u16, Value), String> {
+pub fn cagir(http: &HttpOdunc<'_>, yol: &str, govde: &Value) -> Result<(u16, Value), String> {
     let (d, g) = http(yol, &govde.to_string())?;
     let v: Value = serde_json::from_str(&g).map_err(|_| format!("merkezden geçersiz yanıt (HTTP {d})"))?;
     Ok((d, v))

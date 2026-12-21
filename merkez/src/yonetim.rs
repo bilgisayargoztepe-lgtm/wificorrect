@@ -1164,6 +1164,10 @@ impl Yonetim {
                 + &format!(
                     "<p class=\"durumlar\"><span>Cihaz: {durum}</span><span>Lisans: {lisans_metni} · bitiş {bitis}</span><span>Sürüm: <b>{surum}</b></span>"
                 )
+                + &(match v.uye_sayisi(n)? {
+                    0 => String::new(),
+                    u => format!("<span>Üye sayısı: <b>{u}</b></span>"), // yalnızca sayı: üyelerin bilgisi yönetimde görünmez
+                })
                 + if uyelik_aktif { "" } else { "<span><b class=\"kotu\">Üyelik bitti</b></span>" }
                 + "</p>"
                 + &format!(

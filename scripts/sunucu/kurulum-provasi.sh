@@ -26,12 +26,13 @@ GERI=/var/lib/wificorrect/geri-donus
 VERI=/var/lib/wificorrect
 DB=$VERI/merkez/merkez.db
 BIRIMLER=/etc/systemd/system
-ZAMANLAYICILAR="wc-kuyruk.path wc-durum.timer wc-istatistik.timer wc-saglik.timer wc-listeler.timer wc-surumler.timer"
+ZAMANLAYICILAR="wc-kuyruk.path wc-durum.timer wc-istatistik.timer wc-saglik.timer wc-listeler.timer wc-surumler.timer wc-sertifika.path"
 # (birim, alt komut, kullanıcı; boş = root) — birim testleriyle aynı beklenti
 HIZMETLER="wc-merkez.service|sunucu|wcpanel
 wc-surumler.service|surumler al|wcpanel
 wc-saglik.service|saglik|wcpanel
 wc-listeler.service|listeler|wcpanel
+wc-sertifika.service|sertifika|wcpanel
 wc-durum.service|durum|
 wc-istatistik.service|istatistik|
 wc-kuyruk.service|kuyruk|"
@@ -86,7 +87,7 @@ caddy_yapilandirma() { # caddy_yapilandirma KAYNAK HEDEF
       /^[^[:space:]#}].*\{[[:space:]]*$/ {
         s = $0; sub(/[[:space:]]*\{[[:space:]]*$/, "", s)
         n = split(s, a, /[[:space:]]*,[[:space:]]*/); o = ""
-        for (i = 1; i <= n; i++) o = o (i > 1 ? ", " : "") "http://" a[i] ":" port
+        for (i = 1; i <= n; i++) { sub(/^http:\/\//, "", a[i]); o = o (i > 1 ? ", " : "") "http://" a[i] ":" port }
         print o " {"; next
       }
       { print }' "$1"
@@ -96,8 +97,8 @@ caddy_baslat() {
   local kaynak=$CALISMA/kaynak/scripts/sunucu/merkez/Caddyfile hedef=$CALISMA/Caddyfile.prova
   caddy_yapilandirma "$kaynak" "$hedef" || return 1
   cp "$hedef" "$LOG/Caddyfile.prova"
-  # türetme sağlam mı: tam 3 site satırı, hepsi http://; başka sütun-0 `{` satırı kalmadı
-  [ "$(grep -c '^http://' "$hedef")" = 3 ] || { echo "türetilmiş Caddyfile'da 3 http:// site satırı yok"; return 1; }
+  # türetme sağlam mı: tam 4 site satırı, hepsi http://; başka sütun-0 `{` satırı kalmadı
+  [ "$(grep -c '^http://' "$hedef")" = 4 ] || { echo "türetilmiş Caddyfile'da 4 http:// site satırı yok"; return 1; }
   [ "$(grep -E '^[^[:space:]#}].*\{[[:space:]]*$' "$hedef" | grep -vc '^http://')" = 0 ] || { echo "http:// öneksiz site satırı kaldı"; return 1; }
   # gövde AYNEN: türetilmiş dosyada 6 satırlık genel blok ve site satırları çıkarılınca kaynağın site satırsız hâliyle aynı
   diff <(tail -n +7 "$hedef" | grep -v '^http://') <(grep -vE '^[^[:space:]#}].*\{[[:space:]]*$' "$kaynak") >"$LOG/caddyfile-govde-fark.txt" \
@@ -333,7 +334,7 @@ denetle_tamam "$DB" || hata "Rust, Python'un bıraktığı canlı veritabanını
 GD4=$(grep -o "$GERI/[0-9]\{8\}-[0-9]\{6\}" "$LOG/kur-gecis.log" | head -n1)
 [ -d "$GD4" ] && python_dizini "$(basename "$GD4")" || hata "geçişin geri dönüş dizini Python dönemi değil: $GD4"
 [ ! -e "$GD4/wificorrect-merkez" ] || hata "adım 4'ün geri dönüş dizininde ikili var (adım 3'ün bozuk ikilisi kopyalanmış): $GD4"
-tamam "Rust sunucu, 7 hizmet/6 zamanlayıcı, wc-durum bitti, yedek $(basename "$yedek")"
+tamam "Rust sunucu, 8 hizmet/7 zamanlayıcı, wc-durum bitti, yedek $(basename "$yedek")"
 
 # ---- 4c. gerçek Caddy ↔ Rust ------------------------------------------------------------------------------------------
 adim 4c gercek_caddy
@@ -346,6 +347,13 @@ ss -H -ltnp 2>/dev/null | grep '"caddy"' | grep -qE ':(80|443) ' && hata "Caddy 
 ss -H -ltnp 2>/dev/null | grep '"caddy"' | grep -vq "127.0.0.1:$CADDY_PORT" && hata "Caddy yerel adres dışında dinliyor: $(ss -H -ltnp | grep '"caddy"')"
 ss -H -tnp state established state syn-sent 2>/dev/null | grep '"caddy"' | grep -vE '127\.0\.0\.1|\[::1\]' && hata "Caddy dışarıya bağlantı açtı"
 grep -qiE 'acme|obtaining|tls\.obtain' "$LOG/caddy-gercek.log" && { grep -iE 'acme|obtaining|tls\.obtain' "$LOG/caddy-gercek.log" | head -n 5; hata "Caddy günlüğünde ACME/sertifika izi var"; }
+# sertifika doğrulaması: genel giriş adında yalnızca acme-challenge dosyası sunulur
+mkdir -p "$VERI/sertifika/webroot/.well-known/acme-challenge"; echo prova >"$VERI/sertifika/webroot/.well-known/acme-challenge/prova"
+giris_kodu() { curl -s -m 10 -o /dev/null -w '%{http_code}' -H 'Host: abcdefghijklmnop.giris.wificorrect.com' "http://127.0.0.1:$CADDY_PORT$1"; }
+[ "$(giris_kodu /.well-known/acme-challenge/prova)" = 200 ] || hata "acme-challenge dosyası sunulmuyor"
+[ "$(giris_kodu /)" = 404 ] && [ "$(giris_kodu /.well-known/baska)" = 404 ] || hata "giriş adında başka yol 404 değil"
+rm -rf "$VERI/sertifika/webroot/.well-known"
+command -v certbot >/dev/null || hata "kur.sh certbot kurmadı"
 tamam "10 istek Python'la birebir aynı ($(wc -l <"$LOG/caddy-duman-rust.txt") satır), GIRIS_HATALI ip=127.0.0.1, ACME/dış bağlantı yok"
 
 # Rust çalışırken veritabanına yaz (kolay bağlama bildirimi); adım 5'te Python bunu okumalı

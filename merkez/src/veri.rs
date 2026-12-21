@@ -87,6 +87,8 @@ pub const SUTUNLAR: [(&str, &[&str]); 11] = [
 ];
 
 /// Python'dan sonra eklenen tablolar: eski veritabanında (kurulum öncesi denetim, eski yedek) olmayabilir; `Veri::ac` oluşturur.
+/// Altın kayıt karşılaştırması (yalnızca testte) bunları Python şemasında aramaz.
+#[cfg(test)]
 pub const YENI_TABLOLAR: [&str; 1] = ["sertifika"];
 
 // Kolay bağlama (spec 2026-10-16): bağlanmamış cihazın bekleme kaydı

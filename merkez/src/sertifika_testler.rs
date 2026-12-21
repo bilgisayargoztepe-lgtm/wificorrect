@@ -179,3 +179,98 @@ fn yetkisiz() {
     assert_eq!(ser(&s.k), sms(&s.k));
     assert_eq!(ser(&s.k).0, 403);
 }
+
+// --- certbot işi (`wificorrect-merkez sertifika`, wcpanel) ---
+
+const AD1: &str = "abcdefghijklmnop.giris.wificorrect.com";
+const AD2: &str = "qrstuvwxyz012345.giris.wificorrect.com";
+
+fn is_dizini() -> Yollar {
+    let y = Yollar::kokte(&crate::ortak::tests::gecici_dizin().join("sertifika"));
+    for p in [&y.istek, &y.sonuc, &y.webroot] {
+        std::fs::create_dir_all(p).unwrap();
+    }
+    y
+}
+
+fn zincir_yolu(k: &[&str]) -> PathBuf {
+    let i = k.iter().position(|a| *a == "--fullchain-path").unwrap();
+    PathBuf::from(k[i + 1])
+}
+
+#[test]
+fn certbot_komutu() {
+    let y = is_dizini();
+    let csr = y.istek.join(format!("{AD1}.csr"));
+    std::fs::write(&csr, "CSR").unwrap();
+    std::fs::write(y.sonuc.join(format!("{AD1}.hata")), "").unwrap();
+    let cagri = std::cell::RefCell::new(Vec::<Vec<String>>::new());
+    let k = calistir(&y, &|k| {
+        cagri.borrow_mut().push(k.iter().map(|s| s.to_string()).collect());
+        assert!(csr.exists(), "certbot CSR'yi okuyabilmeli");
+        std::fs::write(zincir_yolu(k), "ZINCIR").unwrap();
+        Some(0)
+    });
+    assert_eq!(k, 0);
+    let cagri = cagri.into_inner();
+    assert_eq!(cagri.len(), 1);
+    let kok = y.istek.parent().unwrap().to_path_buf();
+    let s = |p: PathBuf| p.to_string_lossy().into_owned();
+    let g = kok.join("gecici");
+    let c = kok.join("certbot");
+    let beklenen: Vec<String> = [
+        "certbot", "certonly", "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--webroot", "-w",
+        &s(y.webroot.clone()), "--csr", &s(csr.clone()), "--fullchain-path", &s(g.join("zincir.pem")), "--cert-path",
+        &s(g.join("sertifika.pem")), "--chain-path", &s(g.join("ara.pem")), "--config-dir", &s(c.join("ayar")), "--work-dir",
+        &s(c.join("is")), "--logs-dir", &s(c.join("gunluk")),
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    assert_eq!(cagri[0], beklenen);
+    assert_eq!(std::fs::read_to_string(y.sonuc.join(format!("{AD1}.pem"))).unwrap(), "ZINCIR");
+    assert!(!csr.exists() && !y.sonuc.join(format!("{AD1}.hata")).exists() && !g.exists());
+}
+
+#[test]
+fn certbot_hatasi() {
+    let y = is_dizini();
+    for ad in [AD1, AD2] {
+        std::fs::write(y.istek.join(format!("{ad}.csr")), "CSR").unwrap();
+    }
+    let pem = y.sonuc.join(format!("{AD1}.pem"));
+    std::fs::write(&pem, "ESKI").unwrap();
+    let k = calistir(&y, &|k| {
+        if k.iter().any(|a| a.contains(AD1)) {
+            return Some(1);
+        }
+        std::fs::write(zincir_yolu(k), "YENI").unwrap();
+        Some(0)
+    });
+    assert_eq!(k, 1);
+    assert_eq!(std::fs::read_to_string(&pem).unwrap(), "ESKI");
+    assert!(y.sonuc.join(format!("{AD1}.hata")).exists());
+    assert_eq!(std::fs::read_to_string(y.sonuc.join(format!("{AD2}.pem"))).unwrap(), "YENI");
+    assert_eq!(std::fs::read_dir(&y.istek).unwrap().count(), 0);
+    // certbot "başarılı" deyip dosya yazmadıysa ya da hiç çalışmadıysa da hatadır (önceki işin zinciri kullanılmaz)
+    for sonuc in [Some(0), None] {
+        std::fs::write(y.istek.join(format!("{AD2}.csr")), "CSR").unwrap();
+        assert_eq!(calistir(&y, &|_| sonuc), 1);
+        assert!(y.sonuc.join(format!("{AD2}.hata")).exists());
+        assert_eq!(std::fs::read_dir(&y.istek).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn cop_dosya() {
+    let y = is_dizini();
+    for a in ["x.csr", "*.giris.wificorrect.com.csr", "--help.csr", "abcdefghijklmnop.giris.wificorrect.com.evil.csr"] {
+        std::fs::write(y.istek.join(a), "CSR").unwrap();
+    }
+    // yazımı süren dosyaya dokunulmaz
+    let yarim = y.istek.join("abcdefghijklmnop.giris.wificorrect.com.tmp");
+    std::fs::write(&yarim, "C").unwrap();
+    assert_eq!(calistir(&y, &|k| panic!("çalışmamalı: {k:?}")), 0);
+    assert_eq!(std::fs::read_dir(&y.istek).unwrap().count(), 1);
+    assert!(yarim.exists());
+}

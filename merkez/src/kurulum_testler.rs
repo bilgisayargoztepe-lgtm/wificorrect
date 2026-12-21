@@ -47,11 +47,12 @@ fn komutlar(betik: &str) -> String {
 const IKILI: &str = "/usr/local/bin/wificorrect-merkez";
 
 /// (birim, alt komut, kullanıcı). Kullanıcılar Python birimleriyle aynı; `None` = User= satırı yok (root).
-const HIZMETLER: [(&str, &str, Option<&str>); 7] = [
+const HIZMETLER: [(&str, &str, Option<&str>); 8] = [
     ("wc-merkez.service", "sunucu", Some("wcpanel")),
     ("wc-surumler.service", "surumler al", Some("wcpanel")),
     ("wc-saglik.service", "saglik", Some("wcpanel")),
     ("wc-listeler.service", "listeler", Some("wcpanel")),
+    ("wc-sertifika.service", "sertifika", Some("wcpanel")),
     ("wc-durum.service", "durum", None),
     ("wc-istatistik.service", "istatistik", None),
     ("wc-kuyruk.service", "kuyruk", None),
@@ -178,7 +179,7 @@ fn birimler_kullanici_kisit_ve_takvim_aynen() {
         }
     }
     let m = birim("wc-merkez.service");
-    assert_eq!(tek(&m, "ReadWritePaths"), "/var/lib/wificorrect/merkez /var/lib/wificorrect/kuyruk");
+    assert_eq!(tek(&m, "ReadWritePaths"), "/var/lib/wificorrect/merkez /var/lib/wificorrect/kuyruk /var/lib/wificorrect/sertifika");
     assert_eq!(tek(&m, "Restart"), "on-failure");
     assert_eq!(tek(&m, "RestartSec"), "3");
     assert_eq!(tek(&m, "WantedBy"), "multi-user.target");
@@ -192,6 +193,7 @@ fn birimler_kullanici_kisit_ve_takvim_aynen() {
         ("wc-kuyruk.service", "10min"),
         ("wc-listeler.service", "20min"),
         ("wc-saglik.service", "4min"),
+        ("wc-sertifika.service", "10min"),
         ("wc-surumler.service", "20min"),
     ] {
         let b = birim(ad);
@@ -232,7 +234,7 @@ fn kur_sh_birimleri_kurar_zamanlayicilari_acar() {
         .filter(|a| a.starts_with("wc-"))
         .collect();
     dosyalar.sort();
-    assert_eq!(dosyalar.len(), 13, "{dosyalar:?}");
+    assert_eq!(dosyalar.len(), 15, "{dosyalar:?}");
     for a in &dosyalar {
         assert!(kurulum.split_whitespace().any(|k| k == a), "kur.sh {a} dosyasını kurmuyor");
     }
@@ -260,6 +262,46 @@ fn kur_sh_birimleri_kurar_zamanlayicilari_acar() {
     ] {
         assert!(kur.contains(k), "kur.sh {k:?} içermiyor");
     }
+}
+
+#[test]
+fn sertifika_isi_ve_caddy_blogu() {
+    let p = birim("wc-sertifika.path");
+    assert_eq!(tek(&p, "PathExistsGlob"), "/var/lib/wificorrect/sertifika/istek/*.csr");
+    assert_eq!(tek(&p, "Unit"), "wc-sertifika.service");
+    assert_eq!(tek(&birim("wc-sertifika.service"), "ReadWritePaths"), "/var/lib/wificorrect/sertifika");
+    let kur = kur_sh();
+    // webroot'u Caddy okur; istek ve sonuç yalnızca wcpanel'in
+    assert!(kur.contains("install -d -o wcpanel -g wcpanel -m 755 $VERI/sertifika $VERI/sertifika/webroot\n"));
+    assert!(kur.contains("install -d -o wcpanel -g wcpanel -m 700 $VERI/sertifika/istek $VERI/sertifika/sonuc $VERI/sertifika/certbot\n"));
+    // certbot canlıdaki dosyalar değişmeden önce kurulur; kurulamazsa durur. Zamanlayıcısı yalnızca biz kurduysak kapatılır
+    // (sunucuda başka bir iş için zaten kuruluysa onun yenilemesi bozulmasın)
+    let c = kur.find("apt-get install -y -q certbot").expect("certbot kurulumu");
+    assert!(c < kur.find("dosya_koy 755 \"$PAKET_IKILI\" \"$IKILI\"").unwrap());
+    let blok = &kur[kur[..c].rfind("if ! command -v certbot").expect("koşul")..];
+    let blok = &blok[..blok.find("\nfi\n").unwrap()];
+    assert!(blok.contains("systemctl disable -q --now certbot.timer") && blok.contains("GERI_TUZAK=0") && blok.contains("exit 1"), "{blok}");
+    assert_eq!(kur.matches("certbot.timer").count(), 1);
+    // genel adreste yalnızca doğrulama yolu; giriş sayfası burada yoktur
+    let cf = oku(&merkez_dizini().join("Caddyfile"));
+    let b = cf.find("http://*.giris.wificorrect.com {").expect("giris bloğu");
+    let b = &cf[b..];
+    let b = &b[..b.find("\n}\n").unwrap()];
+    let satirlar: Vec<&str> = b.lines().skip(1).map(str::trim).filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(
+        satirlar,
+        ["handle /.well-known/acme-challenge/* {", "root * /var/lib/wificorrect/sertifika/webroot", "file_server", "}", "handle {", "respond 404", "}", "header -Server"]
+    );
+}
+
+#[test]
+fn geri_donus_kurulmamis_birimi_atlar() {
+    // yeni birim dosyası konmadan kesilen kurulumda geri dönüş, olmayan birimi açmaya çalışıp "tam olmadı" dememeli
+    let kur = kur_sh();
+    let gd = &kur[kur.find("geri_don_uygula() {").unwrap()..];
+    let gd = &gd[..gd.find("\n}\n").unwrap()];
+    assert!(gd.contains("if [ -f \"$BIRIMLER/$z\" ]; then acilacak=\"$acilacak $z\"; fi"), "{gd}");
+    assert!(!gd.contains("--now $ZAMANLAYICILAR"));
 }
 
 #[test]

@@ -98,6 +98,57 @@ pub fn iste(veri: &Veri, y: &Yollar, cid: i64, ad: &str, csr: &str, simdi: f64) 
     Ok(Ok(Cevap::Bekliyor))
 }
 
+/// Bekleyen istekleri certbot'tan geçirir (`wc-sertifika.service`, wcpanel). `komut`: argümanlar → çıkış kodu (çalışmadıysa
+/// None). Her istek bir kez denenir ve silinir; başarısızlıkta eski sertifika durur. Dönen: hepsi tamamsa 0.
+pub fn calistir(y: &Yollar, komut: &dyn Fn(&[&str]) -> Option<i32>) -> i32 {
+    let kok = y.istek.parent().unwrap_or(Path::new(DIZIN));
+    let (gecici, certbot) = (kok.join("gecici"), kok.join("certbot"));
+    let mut dosyalar: Vec<PathBuf> = std::fs::read_dir(&y.istek).into_iter().flatten().flatten().map(|d| d.path()).collect();
+    dosyalar.retain(|d| d.extension().is_some_and(|u| u == "csr"));
+    dosyalar.sort();
+    let mut kod = 0;
+    for csr in dosyalar {
+        let ad = csr.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        if ad_gecerli(&ad) {
+            let hazir = || -> Option<()> {
+                let _ = std::fs::remove_dir_all(&gecici);
+                std::fs::create_dir_all(&gecici).ok()?;
+                let s = |p: PathBuf| p.to_string_lossy().into_owned();
+                let zincir = gecici.join("zincir.pem");
+                let (webroot, c, z) = (s(y.webroot.clone()), s(csr.clone()), s(zincir.clone()));
+                let (cert, ara) = (s(gecici.join("sertifika.pem")), s(gecici.join("ara.pem")));
+                let (ayar, is, gunluk) = (s(certbot.join("ayar")), s(certbot.join("is")), s(certbot.join("gunluk")));
+                let k = komut(&[
+                    "certbot", "certonly", "--non-interactive", "--agree-tos", "--register-unsafely-without-email", "--webroot", "-w", &webroot,
+                    "--csr", &c, "--fullchain-path", &z, "--cert-path", &cert, "--chain-path", &ara, "--config-dir", &ayar, "--work-dir", &is,
+                    "--logs-dir", &gunluk,
+                ])?;
+                (k == 0).then_some(())?;
+                std::fs::rename(&zincir, y.sonuc.join(format!("{ad}.pem"))).ok()
+            };
+            let red = y.sonuc.join(format!("{ad}.hata"));
+            if hazir().is_some() {
+                let _ = std::fs::remove_file(&red);
+                println!("sertifika alindi: {ad}");
+            } else {
+                let _ = std::fs::write(&red, "");
+                crate::ortak::stderr_yaz(&format!("sertifika alinamadi: {ad} (ayrinti: {}/gunluk)", certbot.display()));
+                kod = 1;
+            }
+        }
+        // silinmeyen istek birimi durmadan yeniden başlatırdı
+        if std::fs::remove_file(&csr).is_err() {
+            kod = 1;
+        }
+    }
+    let _ = std::fs::remove_dir_all(&gecici);
+    kod
+}
+
+pub fn main_uretim() -> i32 {
+    calistir(&Yollar::uretim(), &|k| Command::new(k[0]).args(&k[1..]).stdin(Stdio::null()).status().ok()?.code())
+}
+
 impl Veri {
     /// Cihazın giriş adı: ilk soruşta üretilir, bir daha değişmez.
     pub fn sertifika_adi(&self, cid: i64) -> Sonuc<String> {

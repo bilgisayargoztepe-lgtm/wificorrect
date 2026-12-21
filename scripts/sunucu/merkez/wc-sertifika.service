@@ -1,0 +1,19 @@
+[Unit]
+Description=WifiCorrect yönetim merkezi: giriş sayfası sertifikalarını certbot ile alır
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=wcpanel
+Group=wcpanel
+ExecStart=/usr/local/bin/wificorrect-merkez sertifika
+TimeoutStartSec=10min
+Nice=10
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ReadWritePaths=/var/lib/wificorrect/sertifika
+InaccessiblePaths=/srv

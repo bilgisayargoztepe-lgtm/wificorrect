@@ -137,7 +137,7 @@ def test_kur_sh_ve_saatlik_zamanlayici():
     kok = os.path.dirname(HERE)
     kur = open(os.path.join(kok, "kur.sh"), encoding="utf-8").read()
     # Rust ikilisine geçişten sonra (asıl denetim merkez/src/kurulum_testler.rs): birim ikiliyi çağırır
-    assert re.search(r"install -m 644 [^\n]*\\\n[^\n]*\\\n[^\n]*wc-surumler\.service wc-surumler\.timer \$BIRIMLER/", kur)
+    assert re.search(r"install -m 644 (?:[^\n]*\\\n)*[^\n]*wc-surumler\.service wc-surumler\.timer (?:\\\n[^\n]*)?\$BIRIMLER/", kur)
     assert re.search(r"^ZAMANLAYICILAR=.*wc-surumler\.timer", kur, re.M) and "systemctl enable -q --now $ZAMANLAYICILAR" in kur
     zam = open(os.path.join(kok, "wc-surumler.timer"), encoding="utf-8").read()
     assert "OnCalendar=hourly" in zam and "Persistent=true" in zam

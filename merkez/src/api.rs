@@ -193,6 +193,9 @@ pub fn saglik_temizle(r: &Value) -> Option<Value> {
             t.insert(alan.into(), json!(d));
         }
     }
+    if let Some(g) = r.get("sertifika_gun").filter(|g| g.is_null() || g.as_i64().is_some_and(|g| (-3650..=3650).contains(&g))) {
+        t.insert("sertifika_gun".into(), g.clone());
+    }
     Some(Value::Object(t))
 }
 

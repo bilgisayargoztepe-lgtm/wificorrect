@@ -521,6 +521,18 @@ fn saglik_cevabinda_ap_parola() {
     assert!(c == 200 && r.get("ap_parola").is_none());
 }
 
+/// Giriş sertifikasının kalan günü: tamsayı ya da null; bozuk değer raporu reddetmez, yalnızca alan atılır.
+#[test]
+fn saglik_sertifika_gun() {
+    for iyi in [json!(null), json!(45), json!(-3)] {
+        let r = rapor_ile(&[("sertifika_gun", iyi)]);
+        assert_eq!(saglik_temizle(&r), Some(r));
+    }
+    for kotu in [json!("45"), json!(4.5), json!(true), json!(99999), json!([])] {
+        assert_eq!(saglik_temizle(&rapor_ile(&[("sertifika_gun", kotu.clone())])), Some(rapor()), "{kotu}");
+    }
+}
+
 /// PPPoE (spec 2026-10-23 "Durum ve teşhis"): rapora `wan_tur` (dhcp|pppoe) ve `pppoe` (durum kodu) girer. İkisi de isteğe
 /// bağlı ve ileriye dönük uyumlu: bilinmeyen ya da bozuk değer RAPORU REDDETMEZ, yalnızca o alan atılır. Öteki alanlar katı.
 #[test]

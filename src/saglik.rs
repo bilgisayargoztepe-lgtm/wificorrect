@@ -38,6 +38,8 @@ pub struct Girdi {
     pub sms_sorunu: bool,
     pub bagli: u64,
     pub hiz_hata: bool,
+    /// giriş sayfası sertifikasının kalan tam günü (bittiyse eksi); sertifika yoksa None
+    pub sertifika_gun: Option<i64>,
 }
 
 /// Merkezin beklediği biçim (merkez `api::saglik_temizle`): servisler nesne, tamsayılar negatif değil.
@@ -56,6 +58,7 @@ pub fn rapor(g: &Girdi) -> Value {
         "sms_sorunu": g.sms_sorunu,
         "bagli": g.bagli,
         "hiz_hata": g.hiz_hata,
+        "sertifika_gun": g.sertifika_gun,
     })
 }
 
@@ -67,6 +70,7 @@ pub struct Kaynak {
     pub uptime: PathBuf,
     /// güncelleme durumu klasörü (`/var/lib/wificorrect/guncelleme`)
     pub guncelleme: guncelleme::Yollar,
+    pub sertifika: crate::sertifika::Yollar,
     /// komut çıktısı (systemctl is-active, ip addr); süre sınırlı; None: çalışmadı/zaman aşımı
     pub komut: Box<dyn Fn(&[&str]) -> Option<String>>,
     /// etkin internet yoklaması (`pppoe` durumu: adres var ama internete çıkılıyor mu; en çok 1,5 sn)
@@ -81,6 +85,7 @@ impl Kaynak {
             trafik: crate::trafik::DURUM_YOLU.into(),
             uptime: "/proc/uptime".into(),
             guncelleme: guncelleme::Yollar::sistem(),
+            sertifika: crate::sertifika::Yollar::sistem(),
             komut: Box::new(|c: &[&str]| ortak::capture_timeout(c, 5)),
             internet: Box::new(crate::ag::internet_yoklamasi),
         }
@@ -126,6 +131,7 @@ pub fn topla(cfg: &Config, now: f64, k: &Kaynak) -> Result<Girdi, String> {
         sms_sorunu: cfg.sms.mock,
         bagli,
         hiz_hata: crate::trafik::oku(&k.trafik).and_then(|d| d.hiz_hata).is_some_and(|h| !h.is_empty()),
+        sertifika_gun: crate::sertifika::kalan_gun(&k.sertifika, now),
     })
 }
 
@@ -213,6 +219,7 @@ mod tests {
             trafik: root.join("trafik.json"),
             uptime: root.join("uptime"),
             guncelleme: guncelleme::Yollar { kok: root.join("guncelleme") },
+            sertifika: crate::sertifika::Yollar { dizin: root.join("sertifika"), dnsmasq: root.join("giris-adi.conf") },
             komut: Box::new(|_: &[&str]| Some(String::new())),
             internet: Box::new(|| true), // testler gerçek ağa yoklama yapmaz
         };
@@ -233,6 +240,7 @@ mod tests {
             sms_sorunu: false,
             bagli: 3,
             hiz_hata: false,
+            sertifika_gun: None,
         }
     }
 
@@ -242,7 +250,7 @@ mod tests {
         let o = r.as_object().unwrap();
         let mut anahtar: Vec<&str> = o.keys().map(String::as_str).collect();
         anahtar.sort();
-        assert_eq!(anahtar, ["acik_sn", "bagli", "disk_yuzde", "hiz_hata", "kayit_boslugu_1s", "pppoe", "servisler", "sms_sorunu", "son_muhur", "surum", "wan", "wan_tur"]);
+        assert_eq!(anahtar, ["acik_sn", "bagli", "disk_yuzde", "hiz_hata", "kayit_boslugu_1s", "pppoe", "sertifika_gun", "servisler", "sms_sorunu", "son_muhur", "surum", "wan", "wan_tur"]);
         for a in ["surum", "son_muhur", "wan_tur", "pppoe"] {
             assert!(o[a].is_string(), "{a}");
         }
@@ -270,7 +278,11 @@ mod tests {
         let mut g = ornek();
         (g.wan_tur, g.pppoe) = ("pppoe", "bagli");
         let r = rapor(&g);
-        assert_eq!((r["wan_tur"].as_str(), r["pppoe"].as_str(), r.as_object().unwrap().len()), (Some("pppoe"), Some("bagli"), 12));
+        assert_eq!((r["wan_tur"].as_str(), r["pppoe"].as_str(), r.as_object().unwrap().len()), (Some("pppoe"), Some("bagli"), 13));
+        // giriş sertifikası: yokken null, varken tamsayı (bitmişse eksi)
+        assert!(r["sertifika_gun"].is_null());
+        g.sertifika_gun = Some(-2);
+        assert_eq!(rapor(&g)["sertifika_gun"], json!(-2));
     }
 
     #[test]

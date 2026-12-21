@@ -295,6 +295,23 @@ fn kural_ulasilamiyor_diger_kritikleri_bastirir() {
 }
 
 #[test]
+fn kural_giris_sertifikasi() {
+    let rap = |v: Value| turler(|g| g.r = Some(rapor(&[("sertifika_gun", v)])));
+    for iyi in [json!(null), json!(60), json!(25), json!(21), json!("5")] {
+        assert!(rap(iyi.clone()).is_empty(), "{iyi}");
+    }
+    assert_eq!(rap(json!(20)), ["sertifika_bitiyor"]);
+    assert_eq!(rap(json!(8)), ["sertifika_bitiyor"]);
+    assert_eq!(rap(json!(7)), ["sertifika_bitiyor", "sertifika_bitti"]);
+    let mut x = g();
+    x.r = Some(rapor(&[("sertifika_gun", json!(-1))]));
+    let m = "Giriş sertifikasının süresi doldu";
+    assert_eq!(x.sorunlar(), vec![sr("sertifika_bitiyor", m, "uyari"), sr("sertifika_bitti", m, "kritik")]);
+    x.r = Some(rapor(&[("sertifika_gun", json!(12))]));
+    assert_eq!(x.sorunlar(), vec![sr("sertifika_bitiyor", "Giriş sertifikası 12 gün sonra bitiyor", "uyari")]);
+}
+
+#[test]
 fn kural_esikleri() {
     let _k = Kayit::bas("test_saglik", "test_kural_esikleri");
     let t = t0();

@@ -668,6 +668,8 @@ pub fn run_timeout(cmd: &[String], secs: u64) -> bool {
 }
 
 pub type Runner = dyn Fn(&[String]) -> bool + Send + Sync;
+/// `Runner`, ödünç alan kapanışlar için; `&Runner` buna kendiliğinden uyar.
+pub type RunnerOdunc<'a> = dyn Fn(&[String]) -> bool + Send + Sync + 'a;
 
 pub fn run_opt(runner: &Runner, cmd: Option<Cmd>) -> bool {
     cmd.is_some_and(|c| runner(&c))

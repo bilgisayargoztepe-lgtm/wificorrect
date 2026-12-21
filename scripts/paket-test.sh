@@ -25,8 +25,10 @@ docker run --rm -v "$PWD/$(dirname "$deb"):/p:ro" debian:trixie sh -euc "
   dpkg -L wificorrect | grep -qx /etc/dhcpcd.exit-hook && test \"\$(stat -c %a /etc/dhcpcd.exit-hook)\" = 644
   test -f /usr/lib/dhcpcd/dhcpcd-run-hooks && grep -q /etc/dhcpcd.exit-hook /usr/lib/dhcpcd/dhcpcd-run-hooks
   sh -euc '. /etc/dhcpcd.exit-hook; echo kanca-tamam' | grep -qx kanca-tamam
-  ! dpkg -L wificorrect | grep -E 'interfaces.d/wificorrect|arayuzler.nft|issue.d/wificorrect.issue|yasak-siteler.conf|hazir-liste.conf'
+  ! dpkg -L wificorrect | grep -E 'interfaces.d/wificorrect|arayuzler.nft|issue.d/wificorrect.issue|yasak-siteler.conf|hazir-liste.conf|giris-adi.conf'
   test -f /etc/wificorrect/hazir-liste.conf && grep -q servers-file=/etc/wificorrect/hazir-liste.conf /etc/dnsmasq.d/wificorrect.conf
+  test -f /etc/wificorrect/giris-adi.conf && grep -q conf-file=/etc/wificorrect/giris-adi.conf /etc/dnsmasq.d/wificorrect.conf
+  grep -q \"ExecStartPre=.*giris-adi.conf\" /etc/systemd/system/dnsmasq.service.d/wificorrect.conf
   grep -q \"ExecStartPre=.*hazir-liste.conf\" /etc/systemd/system/dnsmasq.service.d/wificorrect.conf
   test -f /usr/local/lib/wificorrect/dnsmasq-ozet
   dpkg -L wificorrect | grep -q /etc/wificorrect/hiz.nft

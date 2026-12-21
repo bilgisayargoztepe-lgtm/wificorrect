@@ -504,6 +504,10 @@ fn admin_parola(path: &str) -> ExitCode {
     }
 }
 
+fn sertifika(cfg: &Config, now: f64, gece: bool, runner: &Runner) -> Result<crate::sertifika::Durum, String> {
+    crate::sertifika::calistir(cfg, std::path::Path::new(crate::merkez::PATH), &crate::sertifika::Yollar::sistem(), &crate::merkez::curl, now, gece, runner)
+}
+
 /// Fabrika dönüşü (panel ya da merkezin serbest bırakması): kayıtlar teslim edilince merkeze `temizlendi` bildirilir.
 /// Müşteriye bağlı cihaz elle sıfırlanmaz (merkezde sahipsiz bağlı kalırdı): önce yönetim merkezinden serbest bırakılır.
 fn fabrika_calistir(cfg: &Config, now: f64, runner: &Runner, serbest: bool) -> ExitCode {
@@ -523,6 +527,7 @@ fn fabrika_calistir(cfg: &Config, now: f64, runner: &Runner, serbest: bool) -> E
         &bildir,
         std::path::Path::new(crate::filtre::DNSMASQ_CONF),
         &crate::liste::Yollar::sistem(),
+        &crate::sertifika::Yollar::sistem(),
         &crate::ag::Yollar::sistem(),
         &crate::ap::Yollar::sistem(),
         &|c: &[&str]| ortak::capture(c),
@@ -764,8 +769,23 @@ pub fn run(cfg: Config, args: &[String]) -> ExitCode {
                 ortak::run(&c);
             };
             crate::liste::hup_yeniden(&crate::liste::Yollar::sistem(), liste_isi, &baslat);
+            // giriş sayfasının ilk sertifikası (varsa gece işi yeniler)
+            if let Err(e) = sertifika(&cfg, now, false, &runner) {
+                eprintln!("{e}");
+            }
             ExitCode::SUCCESS
         }
+        // Gece işi: giriş sayfası sertifikası süresinin üçte biri kalınca yenilenir
+        Some("sertifika") => match sertifika(&cfg, now, true, &runner) {
+            Ok(d) => {
+                println!("sertifika: {d:?}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(1)
+            }
+        },
         // `ctl saglik` ya da panel başlatır (systemd-run --unit wfc-liste): eksik/eski açık hazır listeleri indirir, uygular
         Some("liste-guncelle") => {
             let Some(m) = crate::merkez::oku(std::path::Path::new(crate::merkez::PATH)) else {

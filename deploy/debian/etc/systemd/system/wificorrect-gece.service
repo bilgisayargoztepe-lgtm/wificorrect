@@ -9,3 +9,5 @@ Type=oneshot
 # Yedek başarısız olsa da temizlik çalışır; temizlik zaten yedeklenmemiş günü silmez
 ExecStart=-/usr/local/bin/wificorrect ctl yedekle
 ExecStart=/usr/local/bin/wificorrect ctl temizle
+# Giriş sayfası sertifikası: süresinin üçte biri kalınca yenilenir, portal yeniden başlar
+ExecStart=-/usr/local/bin/wificorrect ctl sertifika

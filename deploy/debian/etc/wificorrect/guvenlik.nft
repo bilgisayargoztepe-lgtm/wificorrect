@@ -32,7 +32,7 @@ table inet wfc {
 		iifname "wfc" ip saddr 10.99.0.0/24 icmp type echo-request accept
 		# Müşteri tarafından cihaza yalnızca DNS, DHCP, portal, ping
 		iifname "br-hotspot" udp dport { 53, 67 } accept
-		iifname "br-hotspot" tcp dport { 53, 8080 } accept
+		iifname "br-hotspot" tcp dport { 53, 443, 8080 } accept
 		iifname "br-hotspot" icmp type echo-request accept
 		iifname "br-hotspot" meta l4proto tcp reject with tcp reset
 		iifname "br-hotspot" reject with icmpx type admin-prohibited

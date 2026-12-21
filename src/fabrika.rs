@@ -60,6 +60,7 @@ pub fn fabrika(
     bildir: &dyn Fn(&crate::merkez::Merkez) -> Result<(), String>,
     filtre_conf: &Path,
     liste: &crate::liste::Yollar,
+    sertifika: &crate::sertifika::Yollar,
     y: &Yollar,
     ap: &crate::ap::Yollar,
     ip_oku: &crate::ap::IpOku,
@@ -156,6 +157,10 @@ pub fn fabrika(
     if let Err(e) = crate::liste::uygula(&fresh, liste, runner) {
         errs.push(e);
     }
+    // 5c) giriş sayfası sertifikası, anahtarı ve adı (yeni işletme yeni ad alır; dnsmasq'ı ağ geçişi başlatır)
+    if let Err(e) = crate::sertifika::sil(sertifika) {
+        errs.push(e);
+    }
     // 6) portlar varsayılan; bekleyen port değişikliği ve yedeği silinir
     for p in [&y.ag, &y.yeni()] {
         let _ = std::fs::remove_file(p);
@@ -233,6 +238,9 @@ mod tests {
         std::fs::write(&y.peers, crate::pppoe::peers_text(&eski)).unwrap();
         // hazır liste: önceki işletmenin istisnası (bets10) birleşik dosyadan çıkarmış
         let hl = crate::liste::Yollar { dizin: root.join("liste"), conf: root.join("hazir-liste.conf") };
+        let ser = crate::sertifika::Yollar { dizin: root.join("sertifika"), dnsmasq: root.join("giris-adi.conf") };
+        std::fs::create_dir_all(&ser.dizin).unwrap();
+        std::fs::write(&ser.dnsmasq, "address=/x/10.50.0.1\n").unwrap();
         std::fs::create_dir_all(&hl.dizin).unwrap();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         std::io::Write::write_all(&mut gz, b"bet365.com\nbets10.com\n").unwrap();
@@ -265,7 +273,7 @@ mod tests {
         std::fs::write(&apy.hedef, r#"{"adres":"10.50.0.2","port":80,"sema":"http","yol":"misafir","bitis":1791001000.0,"kim":"4511643","rol":"hizmet"}"#).unwrap();
         std::fs::write(&apy.bul, "{}").unwrap();
         let ip_ap = |a: &[&str]| if a.first() == Some(&"systemctl") { "active\n".to_string() } else { String::new() };
-        let r = fabrika(&cfg, &cfg_path.to_string_lossy(), &root.join("hesaplar.json").to_string_lossy(), &mp, &bildir, &root.join("yasak.conf"), &hl, &y, &apy, &ip_ap, 1_791_000_000.0, &fail);
+        let r = fabrika(&cfg, &cfg_path.to_string_lossy(), &root.join("hesaplar.json").to_string_lossy(), &mp, &bildir, &root.join("yasak.conf"), &hl, &ser, &y, &apy, &ip_ap, 1_791_000_000.0, &fail);
         assert!(r.unwrap_err().contains("gönderilemedi"));
         assert!(root.join("5651/gunluk/2026-10-01").exists() && h.load().unwrap().len() == 1 && mp.exists() && bildirimler.lock().unwrap().is_empty());
         assert_eq!(Config::load(&cfg_path.to_string_lossy()).unwrap().main.site_name, "Bocafe");
@@ -282,7 +290,7 @@ mod tests {
         assert!(muhurlu.contains("kapandi adres=192.168.0.250/24 neden=fabrika"), "{muhurlu}");
         assert!(muhurlu.contains("kullanici=4511643 rol=hizmet ip=- kapandi hedef=10.50.0.2:80 yol=misafir neden=fabrika"), "{muhurlu}");
         // gönderilince: kayıtlar mühürlü + yedeklendi işaretli olarak sunucuya, sonra cihazdan silinir
-        let errs = fabrika(&cfg, &cfg_path.to_string_lossy(), &root.join("hesaplar.json").to_string_lossy(), &mp, &bildir, &root.join("yasak.conf"), &hl, &y, &apy, &ip_ap, 1_791_000_000.0, &runner).unwrap();
+        let errs = fabrika(&cfg, &cfg_path.to_string_lossy(), &root.join("hesaplar.json").to_string_lossy(), &mp, &bildir, &root.join("yasak.conf"), &hl, &ser, &y, &apy, &ip_ap, 1_791_000_000.0, &runner).unwrap();
         assert!(errs.is_empty(), "{errs:?}");
         {
             let v = calls.lock().unwrap();
@@ -290,6 +298,7 @@ mod tests {
             assert!(v.iter().any(|x| x.starts_with("rsync") && x.contains("zincir.txt")));
         }
         assert!(!root.join("5651/gunluk/2026-10-01").exists() && !root.join("5651/zincir.txt").exists());
+        assert!(!ser.dizin.exists() && std::fs::read_to_string(&ser.dnsmasq).unwrap().is_empty()); // giriş adı ve anahtarı
         // ayarlar ürün varsayılanı
         let c = Config::load(&cfg_path.to_string_lossy()).unwrap();
         assert_eq!((c.main.site_name.as_str(), c.main.unvan.as_str(), c.backup.enabled, c.filtre.kelimeler.len()), ("İşletme", "", false, 0));
@@ -361,10 +370,13 @@ mod tests {
             uzak_conf: root.join("wireguard/wfc.conf"),
         };
         let hl = crate::liste::Yollar { dizin: root.join("liste"), conf: root.join("hazir-liste.conf") };
+        let ser = crate::sertifika::Yollar { dizin: root.join("sertifika"), dnsmasq: root.join("giris-adi.conf") };
+        std::fs::create_dir_all(&ser.dizin).unwrap();
+        std::fs::write(&ser.dnsmasq, "address=/x/10.50.0.1\n").unwrap();
         let apy = crate::ap::Yollar::kok(&root);
         let ip_ap = |_: &[&str]| String::new();
         let r = fabrika(&cfg, &cfg_path.to_string_lossy(), &root.join("hesaplar.json").to_string_lossy(), &root.join("merkez.json"),
-                        &|_: &crate::merkez::Merkez| Ok(()), &root.join("yasak.conf"), &hl, &y, &apy, &ip_ap, 1_791_000_000.0, &runner);
+                        &|_: &crate::merkez::Merkez| Ok(()), &root.join("yasak.conf"), &hl, &ser, &y, &apy, &ip_ap, 1_791_000_000.0, &runner);
         assert!(r.is_err());
         assert_eq!(ortak::load_sessions(&cfg.main.state_root).len(), 1); // misafir oturumu kapanmadı
         assert!(!calls.lock().unwrap().iter().any(|c| c.starts_with("systemctl stop"))); // servisler durdurulmadı

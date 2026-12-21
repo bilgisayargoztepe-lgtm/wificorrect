@@ -28,6 +28,7 @@ mod pppoe;
 mod rapor;
 mod saat;
 mod saglik;
+mod sertifika;
 mod sms;
 mod trafik;
 mod ulkeler;

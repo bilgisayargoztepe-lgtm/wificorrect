@@ -27,6 +27,7 @@ mod metinler;
 mod misafir_sayfasi;
 mod portlar;
 mod rapor_sayfalari;
+mod uye_sayfasi;
 
 pub type Clock = dyn Fn() -> f64 + Send + Sync;
 const TPL: &str = include_str!("sablon/panel.html");
@@ -506,6 +507,7 @@ const BOLUMLER: &[(&str, &str, &str, &str, bool)] = &[
     ("/kayitlar", "/kayitlar", "gunler", "Kayıtlar", false),
     ("/kayitlar", "/ara", "site-ara", "Site / IP arama", false),
     ("/kayitlar", "/kullanicilar", "kullanicilar", "Kullanıcılar", false),
+    ("/kayitlar", "/uyeler", "uyeler", "Üyeler", false),
     ("/kayitlar", "/talep", "talep", "Resmi talep", false),
     ("/ayarlar", "/ayarlar", "isletme", "İşletme", false),
     ("/ayarlar", "/portal-metinleri", "portal-metinleri", "Portal metinleri", false),
@@ -520,7 +522,7 @@ const BOLUMLER: &[(&str, &str, &str, &str, bool)] = &[
 /// Yolun menü grubu: eski bölüm yolu ya da onun alt sayfası (/kayitlar/gun, /kullanici, /talep/paket …).
 fn menu_grubu(path: &str) -> &'static str {
     match path {
-        "/kullanici" => return "/kayitlar",
+        "/kullanici" | "/uyeler/sil" => return "/kayitlar",
         "/admin-kilidi" => return "/admin",
         "/raporlar" => return "/ayarlar",
         p if p.starts_with("/rapor/") => return "/ayarlar",
@@ -607,6 +609,7 @@ fn bolum_aciklamasi(id: &str) -> &'static str {
         "gunler" => "Günlük 5651 kayıtları ve indirme",
         "site-ara" => "Bir siteye kimin girdiğini bulun",
         "kullanicilar" => "Misafirler ve kişi kayıtları",
+        "uyeler" => "Numara ve parolayla üye olanlar",
         "talep" => "Resmi talep için kayıt arama",
         "isletme" => "Unvan, adres, oturum süresi",
         "portal-metinleri" => "Giriş sayfasındaki yasal metinler",
@@ -654,7 +657,7 @@ fn bolum_simgesi(id: &str) -> &'static str {
         "yasakli-siteler" => SIMGE_DUNYA,
         "gunler" => SIMGE_KAYIT,
         "site-ara" => SIMGE_ARA,
-        "kullanicilar" => SIMGE_KISILER,
+        "kullanicilar" | "uyeler" => SIMGE_KISILER,
         "talep" => SIMGE_MUHUR,
         "isletme" => SIMGE_DUKKAN,
         "portal-metinleri" => SIMGE_METIN,
@@ -863,6 +866,11 @@ impl Panel {
                      her görüntüleme gerekçesiyle kaydedilir.</p><p><a class=\"dugme\" href=\"/kullanicilar\">Kullanıcıları göster</a></p>"
                     .into(),
                 "/kullanicilar" => self.kullanicilar(cfg, req, o).body,
+                // liste merkezden gelir: merkez yavaşken bütün Kayıtlar sayfası beklemesin diye düğmeyle açılır
+                "/uyeler" => format!(
+                    "<p>Giriş sayfasından üye olan misafirler. Her görüntüleme kaydedilir.</p><p><a class=\"dugme\" href=\"{}\">Üyeleri göster</a></p>",
+                    uye_sayfasi::ILK_SAYFA
+                ),
                 "/talep" => self.talep(cfg, req, o, now).body,
                 "/ara" => self.site_ara(cfg, req, o, now).body,
                 "/ayarlar" => self.ayarlar(cfg, req, o, &HashMap::new(), false).body,
@@ -1113,6 +1121,8 @@ impl Panel {
             ("GET", "/kayitlar/gun-indir") => self.kayit_gun_indir(&cfg, req, &o),
             ("GET" | "POST", "/kullanicilar") => self.kullanicilar(&cfg, req, &o),
             ("GET", "/kullanici") => self.kullanici(&cfg, req, &o),
+            ("GET" | "POST", "/uyeler") => self.uyeler(&cfg, req, &o),
+            ("POST", "/uyeler/sil") => self.uye_sil(&cfg, req, &o, now),
             ("GET" | "POST", "/talep") => self.talep(&cfg, req, &o, now),
             ("GET", "/ara") => self.site_ara(&cfg, req, &o, now),
             ("GET", "/talep/paket") => self.talep_paket(&cfg, req, &o),
@@ -2197,12 +2207,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
-    struct Env {
-        p: Panel,
-        calls: Arc<Mutex<Vec<Vec<String>>>>,
-        root: std::path::PathBuf,
+    pub(super) struct Env {
+        pub(super) p: Panel,
+        pub(super) calls: Arc<Mutex<Vec<Vec<String>>>>,
+        pub(super) root: std::path::PathBuf,
         /// Sahte komut çıktısı: "araci" satırı → aracı birimi çalışıyor; `TEKLIF`/`TAMAM` satırları → DHCP denetimi çıktısı
-        ip_ek: Arc<Mutex<String>>,
+        pub(super) ip_ek: Arc<Mutex<String>>,
     }
 
     const IP: &str = "192.168.1.50";
@@ -2221,7 +2231,7 @@ mod tests {
         }
     }
 
-    fn env() -> Env {
+    pub(super) fn env() -> Env {
         static N: AtomicUsize = AtomicUsize::new(0);
         let root = std::env::temp_dir().join(format!("wfc-panel-{}-{}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&root);
@@ -2263,7 +2273,7 @@ mod tests {
         Env { p, calls, root, ip_ek }
     }
 
-    fn req(method: &str, path: &str, form: &[(&str, &str)], token: Option<&str>) -> Req {
+    pub(super) fn req(method: &str, path: &str, form: &[(&str, &str)], token: Option<&str>) -> Req {
         Req {
             method: method.into(),
             path: path.into(),
@@ -2301,7 +2311,7 @@ mod tests {
         std::fs::create_dir_all(e.p.sys.join("wfc")).unwrap();
     }
 
-    fn loc(r: &Resp) -> &str {
+    pub(super) fn loc(r: &Resp) -> &str {
         r.headers.iter().find(|(k, _)| k == "Location").map_or("", |(_, v)| v.as_str())
     }
 
@@ -2314,7 +2324,7 @@ mod tests {
 
     /// Cihaz müşteriye bağlı (merkez.json) ve admin parolası kurulu; merkez başlığıyla (müşteri numarası) oturum açılır.
     /// `user` "admin" ise ardından admin kilidi `pw` ile açılır (etkin rol hizmet sağlayıcı).
-    fn setup_and_login(e: &Env, user: &str, pw: &str) -> (String, String) {
+    pub(super) fn setup_and_login(e: &Env, user: &str, pw: &str) -> (String, String) {
         if crate::merkez::oku(&e.p.merkez_path).is_none() {
             e.p.hesaplar.set_admin("hizmet-parola-1").unwrap();
             let tuz = "0011aabb".to_string();
@@ -3318,7 +3328,7 @@ mod tests {
         assert!(e.p.hesaplar.verify("admin", "yeni-admin-12").is_none() && e.p.hesaplar.verify("admin", "hizmet-parola-1").is_some());
     }
 
-    fn get(path: &str, query: &[(&str, &str)], token: &str) -> Req {
+    pub(super) fn get(path: &str, query: &[(&str, &str)], token: &str) -> Req {
         let mut r = req("GET", path, &[], Some(token));
         r.query = query.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
         r
@@ -3889,7 +3899,7 @@ mod tests {
         assert!(audit.contains(&format!("kullanici={MUSTERI} rol=sahip ip=")));
     }
 
-    fn give_reason(e: &Env, tok: &str, csrf: &str) {
+    pub(super) fn give_reason(e: &Env, tok: &str, csrf: &str) {
         let r = e.p.handle(&req("POST", "/gerekce", &[("csrf", csrf), ("gerekce", "Müşteri şikâyeti incelemesi"), ("donus", "/")], Some(tok)));
         assert_eq!(loc(&r), "/");
     }

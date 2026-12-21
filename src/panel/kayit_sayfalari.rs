@@ -29,7 +29,7 @@ fn alan<'a>(req: &'a Req, k: &str) -> &'a str {
 }
 
 /// Kişi sayfası ve kişi dosyası bağlantıları için cihaz sırrı (`state_root/kisi_sir`).
-fn sir(cfg: &Config) -> Vec<u8> {
+pub(super) fn sir(cfg: &Config) -> Vec<u8> {
     kimlik::sir_oku_ya_uret(&cfg.main.state_root)
 }
 
@@ -38,7 +38,7 @@ fn opak_mi(s: &str) -> bool {
 }
 
 /// Opak kimliğe karşılık gelen kişi anahtarı: önce kişi listesi, yoksa günlerin kişi dosyaları.
-fn kisi_bul(root: &str, sir: &[u8], opak: &str) -> Option<String> {
+pub(super) fn kisi_bul(root: &str, sir: &[u8], opak: &str) -> Option<String> {
     if !opak_mi(opak) {
         return None;
     }

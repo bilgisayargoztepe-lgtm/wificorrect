@@ -8,7 +8,7 @@ use super::*;
 use crate::{kimlik, misafir};
 
 const YOL: &str = "/misafir-kodlari";
-const OTURUM_HATA: &str = "Oturum kaydı yazılamadı; servisleri yeniden başlatın.";
+pub(super) const OTURUM_HATA: &str = "Oturum kaydı yazılamadı; servisleri yeniden başlatın.";
 
 /// Geçerlilik seçeneğinin adı.
 fn sure_adi(saat: u64) -> String {
@@ -209,12 +209,12 @@ impl Panel {
 
     /// Kişinin (kişi anahtarı = `Session.phone`) açık oturumlarını kapatır; çağıran state_lock tutar.
     /// (kapanan sayısı, sessions.json yazıldı mı): yazılamazsa `ctl yukle` kapanan oturumu geri getirebilir → hata gösterilir.
-    fn kimlik_oturumlari_kapat(&self, cfg: &Config, anahtar: &str, now: f64) -> (usize, bool) {
+    pub(super) fn kimlik_oturumlari_kapat(&self, cfg: &Config, anahtar: &str, neden: &str, now: f64) -> (usize, bool) {
         let m = &cfg.main;
         let mut ses = ortak::load_sessions(&m.state_root);
         let macler: Vec<String> = ses.iter().filter(|(_, s)| s.phone == anahtar).map(|(mac, _)| mac.clone()).collect();
         for mac in &macler {
-            ortak::close_session(&m.log_root, &mut ses, mac, "kod_iptal", now, &*self.runner);
+            ortak::close_session(&m.log_root, &mut ses, mac, neden, now, &*self.runner);
         }
         let yazildi = macler.is_empty() || ortak::save_sessions(&m.state_root, &ses).is_ok();
         (macler.len(), yazildi)
@@ -242,7 +242,7 @@ impl Panel {
             if misafir::kaydet(&m.state_root, &kodlar).is_err() {
                 return redirect(YOL, Some(("Kaydedilemedi; kod üretilmedi.", true)));
             }
-            let kapanan = if eski.is_some() { self.kimlik_oturumlari_kapat(cfg, &anahtar, now) } else { (0, true) };
+            let kapanan = if eski.is_some() { self.kimlik_oturumlari_kapat(cfg, &anahtar, "kod_iptal", now) } else { (0, true) };
             (yeni, eski, kapanan)
         };
         self.audit(
@@ -291,7 +291,7 @@ impl Panel {
             }
             // aynı kişinin başka etkin kodu varsa (olmamalı: üretim eskisini iptal eder) oturumlar ona aittir
             let baska = kodlar.iter().any(|x| x.aktif(now) && x.kimlik == k.kimlik);
-            let kapanan = if baska { (0, true) } else { self.kimlik_oturumlari_kapat(cfg, &k.kimlik, now) };
+            let kapanan = if baska { (0, true) } else { self.kimlik_oturumlari_kapat(cfg, &k.kimlik, "kod_iptal", now) };
             (k, kapanan)
         };
         self.audit(

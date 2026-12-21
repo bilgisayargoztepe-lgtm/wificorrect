@@ -1659,3 +1659,11 @@ Davranış aynı, yalnızca aşağıdaki kullanılmayan yollar kalktı (yaklaş�
 - **Kanıt (2026-11-06, iki canlı cihazda salt okunur, yalnız sayı/evet-hayır):** `[netgsm]`/`[twilio]` bölümü 0/0, `sms.provider`/`sms.merkez` 0/0, kayıtlı aydınlatma metni eski varsayılan değil, `br-hotspot:ap` adresi 0/0. Eski ayar dosyası yine okunur: bilinmeyen bölümler yok sayılır ve yazılmaz (test `ayar.rs`).
 - **Testler:** cihazda `bash scripts/test.sh wificorrect` → 484 geçti, uyarısız. İki test sunucusu artık "port 0'a bağlan, bırak, yeniden bağlan" yapmıyor (`https_aktarimi_gercek_tls` CI'da bir kez AddrInUse ile düşmüştü). `src/sms.rs` süre yorumları Rust merkezin bütçesine (bağlanma 7, boşta 5, toplam 12 sn) göre.
 - **Yayın sırası:** önce Göztepe (test kanalı), 24 saat sorunsuzsa Visavis (kararlı). Kararlı kanalda "Her zaman en son sürüm" seçiliyse yeni sürüm Visavis'e de aynı gece gider; 24 saat beklemek için yayından önce Sürümler'de Kararlı'yı o anki sürüme sabitleyin. 0.4.29'a dönüşte eski postinst eski ikiliyle çalışır (`ayar-temizle` onda var, `|| true` ile korunuyor).
+
+## Misafir üyeliği (2026-12-21, cihaz 0.4.31)
+Kullanıcı isteği: "kullanıcı farklı bir cihazı aynı numaradan bağladığında çok karışıyordu. üyelik sistemi olsun". Dal `misafir-uyeligi`; planlar `docs/superpowers/plans/2026-12-19-portal-https.md` ve `2026-12-19-misafir-uyeligi.md`.
+- **Merkez:** üyeler işletme başına `merkez.db`'de, parola tuzlu PBKDF2 özeti olarak durur; 730 gün giriş yapmayan üye silinir. Cihaza sertifika `/api/sertifika` ile verilir, özel anahtar cihazdan çıkmaz.
+- **Portal:** `/` üye girişi, `/uye-ol`, `/parola-unuttum`, `/yeni-parola`. Üye olma ve parola yenileme SMS koduyla, sonraki girişler parola ve SMS koduyla; üyeliğin tek adı kullanılır, ikinci cihaz ayrı kişi görünmez. Yanlış parola ile üye olmayan numara aynı iletiyi alır. Parola günlüğe, denetime ve diske yazılmaz.
+  Otel/yurt misafir kodu değişmedi. Üyelik bir kez açıldıktan sonra (`<state_root>/uyelik-acildi`) sertifika yoksa şifresiz forma dönülmez, "Giriş hizmeti hazırlanıyor" görünür.
+- **Panel:** Kayıtlar → Üyeler (gerekçe ister, her bakış denetime yazılır). Silme önce merkezden yapılır, sonra o numaranın bütün oturumları kapanır (`neden=uye_silindi`); 5651 dosyalarına dokunulmaz.
+- **Uyarı:** sağlık raporunda `sertifika_gun`; Yönetim'de 20 gün kala uyarı, 7 gün kala SMS.

@@ -61,6 +61,12 @@ döndürmüyor (tünel ve API zaman aşımına düşüyordu; modemi yeniden baş
 taşınırsa bu satır silinmeli**, yoksa orada merkeze ulaşamaz.
 
 ## Dallar ve durum (2026-11-06)
+**`misafir-uyeligi` (2026-12-21, cihaz 0.4.31 + merkez; henüz kurulmadı):** misafirler telefon numarası ve parolayla üye olur, ikinci cihazında ad ve soyadını yeniden yazmadan
+aynı üyelikle girer (her girişte parola + SMS kodu). Giriş formları `https://<ad>.giris.wificorrect.com`'dadır; ilk geçerli sertifikayla açılır, o güne kadar bugünkü giriş sayfası görünür.
+Panelde Kayıtlar → Üyeler. Tasarım `docs/superpowers/specs/2026-12-19-misafir-uyeligi-design.md`. **Yayın sırası:** (1) `*.giris` A kaydı → sunucunun genel adresi (kullanıcı,
+guzelhosting); (2) merkez kurulumu (kullanıcı, sudo); (3) test kanalı ve "Şimdi güncelle" (kullanıcı); (4) iPhone ve Android denemesi; (5) aydınlatma eki
+(`docs/uyelik-aydinlatma-taslagi.md`) avukatça onaylanmadan müşteri kanalına çıkmaz. Ayrıntı KURULUM_GUNLUGU "Misafir üyeliği".
+
 Repo `bilgisayargoztepe-lgtm/wificorrect` (avsharbeyi'den devredildi). Her şey **`main`**'de (PR #3–#47 birleşti; #2 kapatıldı).
 **İki cihaz da 0.4.29** (2026-11-06 bakıldı).
 **Merkez Rust'a taşındı (PR #47, dal `merkez-rust`; 2026-11-06 15:09'dan beri canlıda; kullanıcı: "şimdi yap", "1. yoldan birleştir"):** Python merkezinin
@@ -344,6 +350,9 @@ cümlesi ve yeni veri sorumlusu kalıbı) için hukukçu onayı; AP canlı kabul
 cihaz": Göztepe TP-Link'in yeni yoldan açılması, iPhone/Özel Geçiş, süre dolumu sayfası, `ap-ac.ps1 -Tunel`).
 
 ## Açık küçük notlar
+- `tiny_http` 0.12 TaskPool yarışı (2026-12-21; http ve https portalda, üyelikten önce de vardı): onlarca bağlantı aynı anda gelirse bir istek, sessiz
+  bir bağlantının arkasında kalabiliyor (yük altında 292 koşuda 4); sayfa yenilenince geçer. Kalıcı çözüm kütüphaneyi yamalamak: `spawn`'da
+  `waiting_tasks == 0` yerine `waiting_tasks <= queue.len()`. Dükkânda takılma görülürse yapılır.
 - PPPoE geliştirmesinden Göztepe'de kalanlar (2026-10-23/24; zararsız, gerekirse silinir): Debian paketleri `ppp` (2.5.2; 0.4.17'den beri
   paketin Depends'inde), `pppoe` (yalnızca `scripts/pppoe-deneme.sh` için, Depends'e girmez) ve `libpcap0.8t64`; çekirdek modülleri
   `ppp_generic`/`pppox`/`pppoe`/`slhc`; `/root/pppoe-deneme.sh` ve `/root/pppoe-deneme/` (deneme günlükleri). `wificorrect-pppoe.service`

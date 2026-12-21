@@ -1,0 +1,15 @@
+$sekme_html
+<h1>$m_uye_girisi</h1>
+<p>$m_uye_giris_metin</p>
+<p class="hata genel">$hata_genel</p>
+<form method="post" action="$portal/uye-giris">
+<input type="hidden" name="dst" value="$dst">
+<input type="hidden" name="dil" value="$dil_kod">
+$telefon_alani_html
+<label for="parola">$m_parola</label>
+<input type="password" id="parola" name="parola" autocomplete="current-password" required>
+<p class="hata">$hata_parola</p>
+<button type="submit">$m_giris_yap</button>
+</form>
+<p class="alt-bag"><a href="$portal/parola-unuttum?dil=$dil_kod$dst_ek">$m_parolami_unuttum</a></p>
+$misafir_html

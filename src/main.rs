@@ -32,6 +32,7 @@ mod sertifika;
 mod sms;
 mod trafik;
 mod ulkeler;
+mod uye;
 mod uzak;
 mod yan_oda;
 

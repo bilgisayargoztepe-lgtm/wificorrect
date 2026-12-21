@@ -1,6 +1,6 @@
 [package]
 name = "wificorrect"
-version = "0.4.30"
+version = "0.4.31"
 edition = "2021"
 rust-version = "1.85"
 description = "Kafeler için 5651 uyumlu, SMS doğrulamalı misafir internet sistemi"
@@ -25,3 +25,7 @@ lto = true
 codegen-units = 1
 strip = true
 # panic = "unwind" (varsayılan): tek bir istekteki hata yakalanır, portal düşmez
+
+# Testlerde PBKDF2 (120 000 yineleme) hızlı olsun: özet işlevi bağımlılıkta. Yayın derlemesini etkilemez.
+[profile.dev.package."*"]
+opt-level = 2

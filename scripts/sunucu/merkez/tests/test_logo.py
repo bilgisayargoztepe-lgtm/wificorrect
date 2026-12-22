@@ -26,10 +26,10 @@ def test_kur_sh_her_dosyayi_kurar():
 
 
 def test_logolar_ve_simge():
-    # açık zemin: antrasit "wifi" + mercan "correct_"; koyu zemin: beyaz "wifi" + mercan "correct_"
+    # açık zemin: antrasit "wifi" + turkuaz "correct_"; koyu zemin: beyaz "wifi" + turkuaz "correct_"
     assert web.LOGO_ACIK.startswith('<svg class="logo" aria-hidden="true" focusable="false" ') and "#293133" in web.LOGO_ACIK
     assert web.LOGO_KOYU.startswith('<svg class="logo" ') and "#FFFFFF" in web.LOGO_KOYU and "#293133" not in web.LOGO_KOYU
-    assert "#FF6247" in web.LOGO_ACIK and "#FF6247" in web.LOGO_KOYU
+    assert "#21D0C3" in web.LOGO_ACIK and "#21D0C3" in web.LOGO_KOYU
     for svg in (web.LOGO_ACIK, web.LOGO_KOYU):
         assert svg.endswith("</svg>") and "<script" not in svg and "href=" not in svg
     f = web.FAVICON

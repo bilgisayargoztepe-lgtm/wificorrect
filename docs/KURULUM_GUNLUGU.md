@@ -1683,3 +1683,10 @@ Kullanıcı: "wificorrect yönetim panelinin logosu yazıları vs eski tipte kal
 - Birincil düğme, seçili menü ve çubuk grafik turkuaz `#21D0C3` üstünde antrasit `#14181B` yazı; bağlantı ve ikincil düğme koyu turkuaz `#0B7A73`; menü ve üst şerit antrasit. Düğme köşesi 12 px. Uyarı ve tehlike renkleri değişmedi.
 - Yazı tipi sitedeki sistem yazısı ("Segoe UI Variable Display", iPhone'da SF, Android'de Roboto); dışarıdan yazı tipi yüklenmez. Logodaki "_" cihaz panelindeki gibi yanıp söner (hareketi azalt ayarında durur).
 - Yalnız `web.rs` ve eşi `web.py` içindeki CSS ile `_krom.json` özeti değişti; sayfa yapısı aynı.
+
+## Windows'ta giriş (2026-12-22, cihaz 0.4.33)
+Kullanıcı: "bağlandınız sayfası yerine çok fazla istek uyarısı verdi ama internete de bağlandı"; ayrıca giriş penceresi kendiliğinden açılmadı ve Chrome "siteye devam et / geri dön" sordu.
+- **Çok fazla istek:** Windows tarayıcıyı `http://www.msftconnecttest.com/redirect` ile açar. Bu istek portala çevrildiğinde bağlantı açık kalıyordu; girişten sonra Chrome aynı bağlantıyı kullandığı için istek yine portala geliyor, "Bağlandınız" sayfası saniyede bir kendine dönüyor ve dakikada 30 istek sınırına takılıyordu. Artık yabancı ada gelen istek `Connection: close` ile yönlendirilir; bilgisayarın arka plan istekleri ayrı sayılır (dakikada 300), sayfa sınırı 30 kalır.
+- **Bağlandınız sayfası:** hedef Windows'un denetim adresiyse sayfa kendiliğinden yönlenmez, ekranda kalır.
+- **Chrome uyarısı düzeltilemez:** Chrome (154'ten beri varsayılan) önce adresin https'ini dener, olmayınca sorar. Adres Microsoft'un olduğu için geçerli sertifika verilemez. Misafir "Siteye devam et"e basar.
+- **Pencerenin kendiliğinden açılması** Windows'un kararıdır; portalın cevabı (302) Microsoft'un beklediği cevaptır.

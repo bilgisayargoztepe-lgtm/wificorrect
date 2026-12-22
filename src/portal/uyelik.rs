@@ -506,8 +506,7 @@ impl Portal {
             let adres = format!("{}/parola-unuttum?dil={}", html_escape(&self.taban()), d.kod());
             (String::new(), format!("<p>{} <a href=\"{adres}\">{}</a></p>", dil::m(d, "uye_zaten_parola"), dil::m(d, "parolami_unuttum")))
         } else {
-            let hedef = html_escape(if dst.is_empty() { AFTER_LOGIN_URL } else { dst });
-            (format!("<meta http-equiv=\"refresh\" content=\"3;url={hedef}\">"), String::new())
+            (yonlen_html(dst, 3), String::new())
         };
         let sinif = if tur == "zaten" { "tamam" } else { "" };
         let ctx = vec![("baslik", baslik), ("metin", dil::m(d, metin).into()), ("sinif", sinif.into()), ("not_html", not), ("bas_html", bas)];

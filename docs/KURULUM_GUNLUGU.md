@@ -1677,3 +1677,9 @@ Kullanıcı: "panelde iki ayrı kişi gibi görünüyor. öyle olmasın. tek kul
 - **Özet:** bağlı kullanıcılar numaraya göre birleşir; satırda "2 cihaz · 25 dk" (o an bağlı cihaz sayısı ve en uzun süredir bağlı cihazın dakikası). "Bağlı kullanıcı" sayısı kişi sayar.
 - **Kullanıcılar → Bağlı kullanıcılar:** kişi başına tek kart, toplam MB; birden çok cihaz varsa kart açılınca her cihaz ayrı bölümdedir. Yavaşlatma ve bağlantı kesme cihaz başına kalır. Sayfalama kişi sayar.
 - **Bugün yeni üyeler:** numarası eskiden kayıtlı olup bugün üye olan kişi görünmüyordu (kutu yalnızca ilk görülme gününe bakıyordu). Artık denetim kaydındaki `UYE_KAYIT` "yeni" olayı da sayılır; üyeliği eski olup bu cihazda ilk kez görülen kişi yeni sayılmaz.
+
+## Yönetim merkezi yeni görünüm (2026-12-22, yalnız merkez)
+Kullanıcı: "wificorrect yönetim panelinin logosu yazıları vs eski tipte kalmış onları düzelt". Yönetim ve müşteri paneli (aynı CSS) wificorrect.com'un paletine geçti:
+- Birincil düğme, seçili menü ve çubuk grafik turkuaz `#21D0C3` üstünde antrasit `#14181B` yazı; bağlantı ve ikincil düğme koyu turkuaz `#0B7A73`; menü ve üst şerit antrasit. Düğme köşesi 12 px. Uyarı ve tehlike renkleri değişmedi.
+- Yazı tipi sitedeki sistem yazısı ("Segoe UI Variable Display", iPhone'da SF, Android'de Roboto); dışarıdan yazı tipi yüklenmez. Logodaki "_" cihaz panelindeki gibi yanıp söner (hareketi azalt ayarında durur).
+- Yalnız `web.rs` ve eşi `web.py` içindeki CSS ile `_krom.json` özeti değişti; sayfa yapısı aynı.

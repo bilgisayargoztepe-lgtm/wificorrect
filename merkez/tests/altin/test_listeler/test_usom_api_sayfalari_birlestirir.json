@@ -1,0 +1,38 @@
+{
+ "bicim": 3,
+ "dosya": "test_listeler",
+ "test": "test_usom_api_sayfalari_birlestirir",
+ "cevaplar": [],
+ "veritabanlari": [],
+ "dosyalar": [
+  {
+   "kaynak/": {
+    "dizin": true
+   },
+   "kaynak/zararli-19104e9e9375.txt.gz": {
+    "metin": "sahte-banka.xyz\nsahte-kargo.com\n",
+    "gz": true
+   },
+   "zararli.json": {
+    "json": {
+     "kategori": "zararli",
+     "sha256": "dd64bd580daad7d33ae1ee48fc4f5b66bce700ab1b6667041139dd2a63020c43",
+     "sayi": 2,
+     "zaman": "2026-09-21T17:13:20+03:00",
+     "kesildi": false,
+     "kaynaklar": [
+      {
+       "ad": "USOM",
+       "sayi": 2
+      }
+     ]
+    }
+   },
+   "zararli.txt.gz": {
+    "metin": "sahte-banka.xyz\nsahte-kargo.com\n",
+    "gz": true
+   }
+  }
+ ],
+ "yollar": []
+}

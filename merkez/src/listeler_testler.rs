@@ -534,6 +534,7 @@ fn usom_sayfa(adlar: &[&str], toplam: u64) -> Sonuc {
 
 #[test]
 fn usom_api_sayfalari_birlestirir() {
+    let _k = Kayit::bas("test_listeler", "test_usom_api_sayfalari_birlestirir");
     let d = Y::gecici_dizin();
     let (s1, s2) = (format!("{API}&page=1"), format!("{API}&page=2"));
     let t = sahte(&[(&s1, usom_sayfa(&["sahte-kargo.com", "google.com", "yol.com/a"], 2)), (&s2, usom_sayfa(&["Sahte-Banka.xyz"], 2))]);
@@ -545,6 +546,7 @@ fn usom_api_sayfalari_birlestirir() {
 
 #[test]
 fn usom_api_en_cok_on_sayfa() {
+    let _k = Kayit::bas("test_listeler", "test_usom_api_en_cok_on_sayfa");
     let d = Y::gecici_dizin();
     let sayfalar: Vec<(String, Sonuc)> = (1..=12).map(|n| (format!("{API}&page={n}"), usom_sayfa(&[&format!("a{n}.com")], 49))).collect();
     let t = SahteIndirme::yeni(sayfalar.into_iter().collect());
@@ -554,6 +556,7 @@ fn usom_api_en_cok_on_sayfa() {
 
 #[test]
 fn usom_api_eksik_sayfa_ya_da_bozuk_cevap_yarim_liste_yazmaz() {
+    let _k = Kayit::bas("test_listeler", "test_usom_api_eksik_sayfa_ya_da_bozuk_cevap_yarim_liste_yazmaz");
     let d = Y::gecici_dizin();
     let (s1, s2) = (format!("{API}&page=1"), format!("{API}&page=2"));
     let iyi = sahte(&[(&s1, usom_sayfa(&["a.com"], 2)), (&s2, usom_sayfa(&["b.com"], 2))]);

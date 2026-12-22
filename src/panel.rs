@@ -554,24 +554,81 @@ fn simge(d: &str) -> String {
     format!("<svg class=\"simge\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"{d}\"/></svg>")
 }
 
+struct YeniUye {
+    ad: String,
+    zaman: String,
+    /// bugün üye oldu (değilse üyeliksiz işletmede ilk kez bağlandı)
+    uye: bool,
+}
+
+/// Bugünün yeni üyeleri: bugün üye olanlar (denetim kaydındaki `UYE_KAYIT` "yeni"; numara daha önce de bağlanmış olabilir) ve
+/// üyelik kullanmadan ilk kez bağlananlar. Eskiden üye olup bu cihazda ilk kez görülen kişi yeni sayılmaz.
+fn bugun_yeni_uyeler(log_root: &str, today: &str) -> Vec<YeniUye> {
+    let mut katilan: std::collections::BTreeMap<String, String> = Default::default(); // numara → üye olduğu an
+    let mut eski: BTreeSet<String> = BTreeSet::new();
+    for l in std::fs::read_to_string(ortak::day_file(log_root, today, "denetim.csv")).unwrap_or_default().lines() {
+        let f: Vec<&str> = l.split(';').collect();
+        if f.len() < 19 || !matches!(f[1], "UYE_KAYIT" | "UYE_GIRIS" | "UYE_PAROLA_YENI") {
+            continue;
+        }
+        if f[1] == "UYE_KAYIT" && f[18].starts_with("yeni ") {
+            katilan.insert(f[2].into(), f[0].into());
+        } else {
+            eski.insert(f[2].into());
+        }
+    }
+    ortak::read_index(log_root)
+        .into_values()
+        .filter_map(|[tel, ad, soyad, ilk, _]| {
+            let katildi = katilan.remove(&tel);
+            let uye = katildi.is_some();
+            let zaman = katildi.or_else(|| (ilk.starts_with(today) && !eski.contains(&tel)).then_some(ilk))?;
+            Some(YeniUye { ad: format!("{ad} {soyad}"), zaman, uye })
+        })
+        .collect()
+}
+
+/// Oturumları kişiye göre toplar: aynı numaranın (ya da kimliğin) cihazları tek kişidir (2026-12-22 kullanıcı: "iki ayrı kişi gibi
+/// görünüyor, tek kullanıcı olsun"). Kişinin ilk cihazı en son giriş yapanıdır (adı ondan alınır); numarasız kayıt tek başına kalır.
+fn kisiye_gore<'a>(oturumlar: impl Iterator<Item = (&'a String, &'a ortak::Session)>) -> Vec<Vec<(&'a String, &'a ortak::Session)>> {
+    let mut gruplar: std::collections::BTreeMap<&str, Vec<_>> = Default::default();
+    for (mac, s) in oturumlar {
+        gruplar.entry(if s.phone.is_empty() { mac } else { &s.phone }).or_default().push((mac, s));
+    }
+    let mut gruplar: Vec<Vec<_>> = gruplar.into_values().collect();
+    for g in &mut gruplar {
+        g.sort_by(|a, b| b.1.start_epoch.total_cmp(&a.1.start_epoch));
+    }
+    gruplar
+}
+
 /// Fotoğrafı olmayan kişinin yuvarlak avatarındaki dolu silüet (Özet listeleri; WhatsApp'taki gibi gri zeminde beyaz)
 const KISI_AVATAR: &str = "<span class=\"avatar kisi\" aria-hidden=\"true\"><svg viewBox=\"0 0 40 40\"><circle cx=\"20\" cy=\"15.5\" r=\"7.5\"/><path d=\"M5.5 40c.8-9.3 6.8-14.5 14.5-14.5S33.7 30.7 34.5 40z\"/></svg></span>";
 
+/// " · Bugün N MB"; bugün veri kullanmamışsa (ölçüm yok ya da 0 MB) hiç yazılmaz (2026-11-02 kullanıcı: "bugün ---- yazmasın
+/// boş kalsın").
+fn bugun_eki(bugun: &str) -> String {
+    if matches!(bugun, "—" | "0") { String::new() } else { format!(" · Bugün {bugun} MB") }
+}
+
+/// Kişi kartının açılan kısmı: bilgiler ve düğmeler (`bilgi` değerleri ve `eylem` güvenli HTML).
+fn kisi_ici(bilgi: &[(&str, String)], eylem: &str) -> String {
+    format!("{}<div class=\"eylemler\">{eylem}</div>", facts(bilgi))
+}
+
 /// Bağlı kullanıcılar listesinde bir kişi (2026-10-30 kullanıcı: "liste şeklinde olsun yine ama açılır kartlar olsun ok ile"):
 /// kapalıyken ad, son görülme, bugünkü MB ve durum rozetleri; ok ile açılınca bilgiler (telefon, MAC, IP) ve düğmeler. JS yok.
-/// `durum`, `bilgi` değerleri ve `eylem` güvenli HTML (çağıran kaçışlar); `ad`, `son`, `bugun` düz metin.
-fn kisi_ogesi(ad: &str, son: &str, bugun: &str, durum: &str, bilgi: &[(&str, String)], eylem: &str) -> String {
-    // bugün veri kullanmamışsa (ölçüm yok ya da 0 MB) "Bugün" hiç yazılmaz (2026-11-02 kullanıcı: "bugün ---- yazmasın boş kalsın")
-    let bugun = if matches!(bugun, "—" | "0") { String::new() } else { format!(" · Bugün {bugun} MB") };
+/// `durum` ve `ic` (`kisi_ici`) güvenli HTML (çağıran kaçışlar); `ad`, `son`, `bugun` düz metin.
+fn kisi_ogesi(ad: &str, son: &str, bugun: &str, durum: &str, ic: &str) -> String {
+    let bugun = bugun_eki(bugun);
     format!(
         "<li class=\"kisi\"><details><summary>{KISI_AVATAR}<span class=\"satir-metin\"><b>{}</b><small>Son görülme {}{}</small></span>\
          <span class=\"kisi-durum\">{durum}</span><span class=\"ok\">{}</span></summary>\
-         <div class=\"kisi-ic\">{}<div class=\"eylemler\">{eylem}</div></div></details></li>",
+         <div class=\"kisi-ic\">{ic}</div></details></li>",
         h(ad),
         h(son),
         h(&bugun),
-        simge(SIMGE_OK),
-        facts(bilgi)
+        simge(SIMGE_OK)
     )
 }
 
@@ -1270,17 +1327,16 @@ impl Panel {
         let agda = std::fs::read(self.sys.join(&m.iface).join("brforward")).map(|b| ortak::kopruye_bagli(&b)).unwrap_or_default();
         // bağlı süresi kaydedicinin varlık kaydından (15 dk'dan kısa kopma süreyi sıfırlamaz)
         let varlik = ortak::varlik_oku(&m.state_root);
-        let mut bagli: Vec<(ortak::Session, u64)> = ortak::load_sessions(&m.state_root)
-            .into_iter()
-            .filter(|(mac, s)| !s.ip.is_empty() && s.expires_epoch > now && agda.contains(mac))
-            .map(|(mac, s)| {
-                let dk = ortak::bagli_dakika(varlik.get(&mac), now);
-                (s, dk)
-            })
-            .collect();
-        bagli.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.start_epoch.total_cmp(&a.0.start_epoch))); // son bağlanan üstte
-        let mut yeni: Vec<[String; 5]> = ortak::read_index(&m.log_root).into_values().filter(|r| r[3].starts_with(&today)).collect();
-        yeni.sort_by(|a, b| b[3].cmp(&a[3]));
+        let oturumlar = ortak::load_sessions(&m.state_root);
+        // kişi başına: en son giriş yapan cihazın oturumu, bağlı cihaz sayısı, en uzun süredir bağlı cihazının dakikası
+        let mut bagli: Vec<(&ortak::Session, usize, u64)> =
+            kisiye_gore(oturumlar.iter().filter(|(mac, s)| !s.ip.is_empty() && s.expires_epoch > now && agda.contains(*mac)))
+                .into_iter()
+                .map(|g| (g[0].1, g.len(), g.iter().map(|(mac, _)| ortak::bagli_dakika(varlik.get(*mac), now)).max().unwrap_or(0)))
+                .collect();
+        bagli.sort_by(|a, b| a.2.cmp(&b.2).then(b.0.start_epoch.total_cmp(&a.0.start_epoch))); // son bağlanan üstte
+        let mut yeni = bugun_yeni_uyeler(&m.log_root, &today);
+        yeni.sort_by(|a, b| b.zaman.cmp(&a.zaman));
         let kisiler: BTreeSet<String> = std::fs::read_to_string(ortak::day_file(&m.log_root, &today, "oturum.csv"))
             .unwrap_or_default()
             .lines()
@@ -1319,7 +1375,7 @@ impl Panel {
         } else {
             format!("<section class=\"kutu ozet-uyari\"><h2>Uyarılar</h2><ul class=\"uyarilar\">{uyari_li}</ul></section>")
         };
-        // telefon, MAC ve IP yok: yalnızca ad soyad ve bağlı olduğu dakika
+        // telefon, MAC ve IP yok: yalnızca ad soyad, bağlı cihaz sayısı ve bağlı olduğu dakika
         let liste = |satirlar: Vec<String>, toplam: usize, bos: &str, tumu: &str| -> String {
             if satirlar.is_empty() {
                 return format!("<p class=\"not\">{}</p>", h(bos));
@@ -1339,14 +1395,14 @@ impl Panel {
             bagli
                 .iter()
                 .take(OZET_SATIR)
-                .map(|(s, dk)| kisi(&format!("{} {}", s.ad, s.soyad), &format!("{dk} dk"), "<i class=\"nokta\"></i>şu an bağlı"))
+                .map(|(s, cihaz, dk)| kisi(&format!("{} {}", s.ad, s.soyad), &format!("{cihaz} cihaz · {dk} dk"), "<i class=\"nokta\"></i>şu an bağlı"))
                 .collect(),
             bagli.len(),
             "Şu an bağlı kullanıcı yok.",
             "/cihazlar#oturumlar",
         );
         let yeni_html = liste(
-            yeni.iter().take(OZET_SATIR).map(|r| kisi(&format!("{} {}", r[1], r[2]), &kisa_zaman(&r[3], &today), "bugün ilk kez bağlandı")).collect(),
+            yeni.iter().take(OZET_SATIR).map(|y| kisi(&y.ad, &kisa_zaman(&y.zaman, &today), if y.uye { "bugün üye oldu" } else { "bugün ilk kez bağlandı" })).collect(),
             yeni.len(),
             "Bugün yeni üye yok.",
             "/kayitlar#kullanicilar",
@@ -1409,29 +1465,58 @@ impl Panel {
             oge: String,
         }
         let mut satirlar: Vec<Satir> = vec![];
-        for (mac, s) in &ses {
-            let c = olcum(mac);
-            let sinir = sinirlar.get(mac);
-            let ip = if s.ip.is_empty() { "<span class=\"not\">beklemede</span>".into() } else { h(&s.ip) };
-            let oge = kisi_ogesi(
-                &format!("{} {}", s.ad, s.soyad),
-                &son(mac),
-                &olcum_hucreleri(c),
-                &format!("{}{}", hiz_sayfasi::yavas_rozeti(sinir), rozet(mac)),
-                &[("Telefon / Kimlik", h(&crate::kimlik::goster(&s.phone))), ("MAC", format!("<code>{}</code>", h(mac))), ("IP", ip)],
-                &format!(
+        for mut grup in kisiye_gore(ses.iter()) {
+            let (_, kisi) = grup[0];
+            let ad = format!("{} {}", kisi.ad, kisi.soyad);
+            let bas = kisi.start_epoch;
+            let telefon = ("Telefon / Kimlik", h(&crate::kimlik::goster(&kisi.phone)));
+            // kart açılınca bağlı cihaz üstte
+            grup.sort_by_key(|(mac, _)| !bagli.contains(*mac));
+            let ag = |mac: &str, s: &ortak::Session| {
+                let ip = if s.ip.is_empty() { "<span class=\"not\">beklemede</span>".into() } else { h(&s.ip) };
+                [("MAC", format!("<code>{}</code>", h(mac))), ("IP", ip)]
+            };
+            // yavaşlatma ve bağlantı kesme cihaz başınadır
+            let eylem = |mac: &str| {
+                format!(
                     "{}{}",
-                    hiz_sayfasi::yavas_dugmesi(o, mac, sinir),
+                    hiz_sayfasi::yavas_dugmesi(o, mac, sinirlar.get(mac)),
                     post_button(o, "/oturumlar/at", "Bağlantıyı kes", &[("mac", mac)], "tehlike")
-                ),
+                )
+            };
+            let bayt: Option<u64> = grup.iter().filter_map(|(mac, _)| olcum(mac)).map(|c| c.bugun_bayt).reduce(|a, b| a + b);
+            let grup_son = grup.iter().filter_map(|(mac, _)| varlik.get(*mac)).map(|v| v.son).reduce(f64::max);
+            let (durum, ic) = if let [(mac, s)] = grup[..] {
+                let [m, ip] = ag(mac, s);
+                (format!("{}{}", hiz_sayfasi::yavas_rozeti(sinirlar.get(mac)), rozet(mac)), kisi_ici(&[telefon, m, ip], &eylem(mac)))
+            } else {
+                let cihazlar: String = grup
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (mac, s))| {
+                        format!(
+                            "<section class=\"kisi-cihaz\"><h3>{}. cihaz {}{}</h3><p class=\"not\">Son görülme {}{}</p>{}</section>",
+                            i + 1,
+                            hiz_sayfasi::yavas_rozeti(sinirlar.get(*mac)),
+                            rozet(mac),
+                            h(&son(mac)),
+                            h(&bugun_eki(&olcum_hucreleri(olcum(mac)))),
+                            kisi_ici(&ag(mac, s), &eylem(mac))
+                        )
+                    })
+                    .collect();
+                // ilk cihaz bağlıysa kişi bağlıdır
+                let sinir = grup.iter().find_map(|(mac, _)| sinirlar.get(*mac));
+                (format!("<span class=\"rozet\">{} cihaz</span>{}{}", grup.len(), hiz_sayfasi::yavas_rozeti(sinir), rozet(grup[0].0)), format!("{}{cihazlar}", facts(&[telefon])))
+            };
+            let oge = kisi_ogesi(
+                &ad,
+                &grup_son.map_or("—".to_string(), |t| ortak::son_gorulme(t, now)),
+                &bayt.map_or("—".to_string(), mb),
+                &durum,
+                &ic,
             );
-            satirlar.push(Satir {
-                bagli: bagli.contains(mac),
-                bayt: c.map_or(0, |c| c.bugun_bayt),
-                son: varlik.get(mac).map(|v| v.son),
-                bas: s.start_epoch,
-                oge,
-            });
+            satirlar.push(Satir { bagli: bagli.contains(grup[0].0), bayt: bayt.unwrap_or(0), son: grup_son, bas, oge });
         }
         // izinli cihazlar portal açmaz (oturum yok): ağda kirası ya da ölçümü varsa listede; IP kiradan
         let izinli = Config::devices(&cfg.allow);
@@ -1449,8 +1534,7 @@ impl Panel {
                 &son(mac),
                 &olcum_hucreleri(c),
                 &format!("{}{}", hiz_sayfasi::yavas_rozeti(sinir), rozet(mac)),
-                &[("MAC", format!("<code>{}</code>", h(mac))), ("IP", h(ip))],
-                &hiz_sayfasi::yavas_dugmesi(o, mac, sinir),
+                &kisi_ici(&[("MAC", format!("<code>{}</code>", h(mac))), ("IP", h(ip))], &hiz_sayfasi::yavas_dugmesi(o, mac, sinir)),
             );
             satirlar.push(Satir {
                 bagli: bagli.contains(mac),
@@ -2539,9 +2623,9 @@ mod tests {
         let (tok, _) = setup_and_login(&e, "mudur", "sahip-parola-12");
         let cfg = Config::load(&e.p.cfg_path).unwrap();
         let mut ses = ortak::Sessions::new();
-        for (mac, ad) in [("aa:bb:cc:dd:ee:01", "Ayşe"), ("aa:bb:cc:dd:ee:02", "Mehmet")] {
+        for (mac, ad, tel) in [("aa:bb:cc:dd:ee:01", "Ayşe", "905334553132"), ("aa:bb:cc:dd:ee:02", "Mehmet", "905334553133")] {
             ses.insert(mac.into(), ortak::Session {
-                phone: "905334553132".into(), ad: ad.into(), soyad: "Y".into(), ip: "10.50.0.23".into(),
+                phone: tel.into(), ad: ad.into(), soyad: "Y".into(), ip: "10.50.0.23".into(),
                 session_id: "s".into(), start: "2026-09-29T20:00:00+03:00".into(), start_epoch: 1.0, expires_epoch: 9e9,
             });
         }
@@ -2566,9 +2650,9 @@ mod tests {
     fn trafikli(e: &Env, kisiler: &[(&str, &str, f64)], olcum: &[(&str, u64, u64, u64)], yas: Option<f64>) {
         let cfg = Config::load(&e.p.cfg_path).unwrap();
         let mut ses = ortak::Sessions::new();
-        for (mac, ad, bas) in kisiler {
+        for (i, (mac, ad, bas)) in kisiler.iter().enumerate() {
             ses.insert(mac.to_string(), ortak::Session {
-                phone: "905334553132".into(), ad: ad.to_string(), soyad: "Y".into(), ip: "10.50.0.23".into(),
+                phone: format!("9053345531{}", 32 + i), ad: ad.to_string(), soyad: "Y".into(), ip: "10.50.0.23".into(),
                 session_id: "s".into(), start: "2026-09-29T20:00:00+03:00".into(), start_epoch: *bas, expires_epoch: 9e9,
             });
         }
@@ -2639,6 +2723,69 @@ mod tests {
         std::fs::write(sys.join(&cfg.main.iface).join("brforward"), fdb).unwrap();
         std::fs::create_dir_all(sys.join("wfc")).unwrap();
         e.p.sys = sys;
+    }
+
+    #[test]
+    fn bugun_yeni_uye_daha_once_baglanmis_olabilir() {
+        // 2026-12-22 kullanıcı: bugün üye oldu ama numarası eskiden kayıtlı olduğu için "Bugün yeni üye yok" yazıyordu
+        let e = env();
+        let (tok, _) = setup_and_login(&e, "mudur", "sahip-parola-12");
+        let kok = Config::load(&e.p.cfg_path).unwrap().main.log_root;
+        let bugun = "2026-09-29T19:40:00+03:00";
+        for (tel, ad, ilk) in [("905551110001", "Katılan", "2026-08-01T10:00:00+03:00"), ("905551110002", "Eskiüye", bugun),
+                               ("905551110003", "Misafir", bugun), ("905551110004", "Dünkü", "2026-09-28T10:00:00+03:00")] {
+            ortak::upsert_index(&kok, tel, ad, "Y", ilk).unwrap();
+        }
+        let olay = |olay: &str, tel: &str, zaman: &str, ek: &str| ortak::audit(&kok, ortak::Row::new(olay, zaman).set("telefon", tel).set("ek", ek));
+        olay("UYE_KAYIT", "905551110001", "2026-09-29T20:10:00+03:00", "yeni oturum=a");
+        olay("UYE_GIRIS", "905551110001", "2026-09-29T20:15:00+03:00", "oturum=b"); // ikinci telefonu
+        olay("UYE_GIRIS", "905551110002", bugun, "oturum=c"); // üyeliği eski, bu cihazda ilk kez
+        olay("UYE_KAYIT", "905551110004", bugun, "zaten oturum=d");
+        let s = e.p.handle(&req("GET", "/", &[], Some(&tok))).body;
+        assert!(s.contains("<b>Katılan Y</b><span class=\"zaman\">20:10</span></span><small>bugün üye oldu</small>"), "{s}");
+        assert!(s.contains("<b>Misafir Y</b><span class=\"zaman\">19:40</span></span><small>bugün ilk kez bağlandı</small>"), "{s}");
+        assert!(!s.contains("Eskiüye") && !s.contains("Dünkü") && s.contains("<dt>Bugün yeni üye</dt><dd>2</dd>"), "{s}");
+        assert!(!s.contains("90555111"), "özette telefon yok");
+    }
+
+    #[test]
+    fn ayni_uyenin_cihazlari_tek_kisi() {
+        // 2026-12-22 kullanıcı: iki telefonla giren üye panelde iki kişi görünmesin; özette dakikadan önce cihaz sayısı yazsın
+        let mut e = env();
+        let (tok, _) = setup_and_login(&e, "mudur", "sahip-parola-12");
+        let (a1, a2, m) = ("aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "aa:bb:cc:dd:ee:03");
+        trafikli(&e, &[(a1, "Ayşe", 1.0), (a2, "Ayşe", 2.0), (m, "Mehmet", 3.0)], &[(a1, 0, 0, 5_000_000), (a2, 0, 0, 7_000_000)], Some(1.0));
+        let cfg = Config::load(&e.p.cfg_path).unwrap();
+        let mut ses = ortak::load_sessions(&cfg.main.state_root);
+        ses.get_mut(a2).unwrap().phone = ses[a1].phone.clone();
+        ortak::save_sessions(&cfg.main.state_root, &ses).unwrap();
+        for dk in [25.0, 13.0, 1.0] {
+            ortak::varlik_guncelle(&cfg.main.state_root, &BTreeSet::from([a1.to_string()]), SAAT - dk * 60.0).unwrap();
+        }
+        ortak::varlik_guncelle(&cfg.main.state_root, &BTreeSet::from([a2.to_string(), m.to_string()]), SAAT - 180.0).unwrap();
+        let bak = |e: &Env, yol: &str| e.p.handle(&req("GET", yol, &[], Some(&tok))).body;
+
+        kopru_bagli(&mut e, &[a1, a2, m]);
+        let s = bak(&e, "/");
+        assert_eq!(s.matches("<b>Ayşe Y</b>").count(), 1, "{s}");
+        assert!(s.contains("<b>Ayşe Y</b><span class=\"zaman\">2 cihaz · 25 dk</span>") && s.contains("<b>Mehmet Y</b><span class=\"zaman\">1 cihaz · 3 dk</span>"), "{s}");
+        assert!(s.contains("<dt>Bağlı kullanıcı</dt><dd>2</dd>"), "{s}");
+        // kullanıcılar listesi: tek kart, toplam MB, en son görülme; içinde her cihaz kendi MAC'i ve düğmeleriyle
+        let s = bak(&e, "/cihazlar");
+        let r = satir_of(&s, "Ayşe");
+        assert!(s.matches("<b>Ayşe Y</b>").count() == 1 && s.contains("toplam 2 kişi"), "{s}");
+        assert!(r.contains("Son görülme 21:04 · Bugün 12 MB</small>") && r.contains("<span class=\"rozet\">2 cihaz</span><span class=\"rozet bagli\">"), "{r}");
+        assert!(r.contains(a1) && r.contains(a2) && r.matches("Bağlantıyı kes").count() == 2 && r.matches("<dt>Telefon / Kimlik</dt>").count() == 1, "{r}");
+        assert!(r.contains("· Bugün 5 MB</p>") && r.contains("· Bugün 7 MB</p>"), "{r}");
+        let r = satir_of(&s, "Mehmet");
+        assert!(!r.contains(" cihaz</span>") && !r.contains("kisi-cihaz"), "tek cihazlı kart değişmez: {r}");
+
+        // yalnızca bir cihazı ağda: özette 1 cihaz ve onun süresi; listede kişi yine bağlı, bağlı cihaz üstte
+        kopru_bagli(&mut e, &[a1]);
+        let s = bak(&e, "/");
+        assert!(s.contains("<b>Ayşe Y</b><span class=\"zaman\">1 cihaz · 25 dk</span>") && s.contains("<dt>Bağlı kullanıcı</dt><dd>1</dd>"), "{s}");
+        let r = satir_of(&bak(&e, "/cihazlar"), "Ayşe");
+        assert!(r.find(a1).unwrap() < r.find(a2).unwrap() && r.contains("2 cihaz</span><span class=\"rozet bagli\">"), "{r}");
     }
 
     #[test]
@@ -2898,9 +3045,9 @@ mod tests {
         let (tok, _) = setup_and_login(&e, "mudur", "sahip-parola-12");
         let cfg = Config::load(&e.p.cfg_path).unwrap();
         let mut ses = ortak::Sessions::new();
-        for (mac, ad, ip) in [("aa:bb:cc:dd:ee:01", "Ayşe", "10.50.0.23"), ("aa:bb:cc:dd:ee:02", "Mehmet", "10.50.0.41")] {
+        for (mac, ad, ip, tel) in [("aa:bb:cc:dd:ee:01", "Ayşe", "10.50.0.23", "905334553132"), ("aa:bb:cc:dd:ee:02", "Mehmet", "10.50.0.41", "905334553133")] {
             ses.insert(mac.into(), ortak::Session {
-                phone: "905334553132".into(), ad: ad.into(), soyad: "Yılmaz".into(), ip: ip.into(),
+                phone: tel.into(), ad: ad.into(), soyad: "Yılmaz".into(), ip: ip.into(),
                 session_id: "s".into(), start: "2026-09-29T20:14:00+03:00".into(), start_epoch: 1.0, expires_epoch: 9e9,
             });
         }
@@ -2923,7 +3070,7 @@ mod tests {
         let s = e.p.handle(&req("GET", "/", &[], Some(&tok))).body;
         let kutu = |baslik: &str| s.split(&format!("<h2>{baslik}</h2>")).nth(1).unwrap().split("</section>").next().unwrap().to_string();
         let bagli = kutu("Bağlı kullanıcılar");
-        assert!(bagli.contains("<b>Ayşe Yılmaz</b><span class=\"zaman\">25 dk</span></span><small><i class=\"nokta\"></i>şu an bağlı</small>") && !bagli.contains("Mehmet"), "{bagli}");
+        assert!(bagli.contains("<b>Ayşe Yılmaz</b><span class=\"zaman\">1 cihaz · 25 dk</span></span><small><i class=\"nokta\"></i>şu an bağlı</small>") && !bagli.contains("Mehmet"), "{bagli}");
         assert!(!bagli.contains("10.50.0.23") && !bagli.contains("20:14"), "özette IP ve tarih yok: {bagli}");
         let yeni = kutu("Bugün yeni üyeler");
         assert!(yeni.contains("<b>Zeynep Ak</b><span class=\"zaman\">19:40</span>") && !yeni.contains("Eski"), "{yeni}");

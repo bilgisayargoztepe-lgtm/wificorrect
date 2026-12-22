@@ -28,6 +28,7 @@ KAYNAK_SINIRI = 64 * 1024 * 1024
 KATEGORILER = {"kumar": "Kumar ve bahis", "yetiskin": "Yetişkin içerik", "zararli": "Zararlı ve dolandırıcı siteler"}
 EK_AD = "Elle eklenenler"
 TABAN_ESIK, TABAN_ORAN = 1000, 0.5  # küçük liste tabanı (bkz. _kaynak)
+USOM_SAYFA = 10  # USOM API'sinden en çok bu kadar sayfa (sayfada 9999 kayıt, API'nin üst sınırı)
 
 # Kaynaklar (adresler 2026-10-14'te doğrulandı). Lisanslar:
 # - HaGeZi DNS Blocklists (github.com/hagezi/dns-blocklists): GPL-3.0. "wildcard/*-onlydomains" biçimi: satır başına alan
@@ -35,9 +36,9 @@ TABAN_ESIK, TABAN_ORAN = 1000, 0.5  # küçük liste tabanı (bkz. _kaynak)
 #   (iş VPN'lerini kırar; kullanıcı kararı 2026-10-14). gambling.medium ~205 bin, nsfw ~91 bin, tif.mini ~236 bin girdi.
 # - StevenBlack/hosts "porn" eki (github.com/StevenBlack/hosts): MIT; eki oluşturan kaynakların kendi lisansları var
 #   (ör. Clefspeare13/pornhosts MIT, bigdargon/hostsVN). Yetişkin listesinde HaGeZi'ye ek/yedek.
-# - USOM zararlı bağlantılar (T.C. Ulusal Siber Olaylara Müdahale Merkezi): kamuya açık liste. 2026-10-14'te bu adres
-#   siberguvenlik.gov.tr'ye yönleniyor; HTML dönerse kaynak hatalı sayılır ve son başarılı kopyası kullanılır. Güncel düz
-#   metin adresi bulunursa yalnızca burası değişir.
+# - USOM / Siber Güvenlik Başkanlığı zararlı adresler (kamuya açık API; belgesi siberguvenlik.gov.tr/api). Eski düz metin
+#   usom.gov.tr/url-list.txt artık yok (2026-12-22). En yeni kayıt önce gelir; toplam ~487 bin alan adının en yeni
+#   USOM_SAYFA sayfası alınır (~100 bin, son 18 ay): oltalama siteleri kısa ömürlüdür, kategori sınırı da 300 bin.
 KAYNAKLAR = {
     "kumar": [
         ("HaGeZi Gambling (medium)",
@@ -48,7 +49,7 @@ KAYNAKLAR = {
         ("StevenBlack porn", "https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/porn-only/hosts", "hosts"),
     ],
     "zararli": [
-        ("USOM zararlı bağlantılar", "https://www.usom.gov.tr/url-list.txt", "usom"),
+        ("USOM zararlı bağlantılar", "https://siberguvenlik.gov.tr/api/address/index?type=domain&per-page=9999", "usom_api"),
         ("HaGeZi Threat Intelligence (mini)",
          "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt", "duz"),
     ],
@@ -157,7 +158,7 @@ def _adaylar(satir, bicim):
     if bicim == "adblock":
         m = _ADBLOCK.fullmatch(s)
         return [m.group(1)] if m else []
-    if bicim == "usom":
+    if bicim in ("usom", "usom_api"):
         ad = _usom_ad(s.split()[0])
         return [ad] if ad else []
     raise ValueError(f"bilinmeyen biçim: {bicim}")
@@ -239,6 +240,33 @@ def html_mi(ham):
     return bas[:1] == "<" or "<html" in bas or "<!doctype" in bas
 
 
+def _usom_indir(getir, url):
+    """USOM API'sinin en yeni sayfaları → satır başına bir adres. Bir sayfa iki denemede de inmezse ya da beklenen biçimde
+    değilse kaynak hatalıdır (yarım liste yazılmaz, son başarılı kopya kullanılır)."""
+    def sayfa_al(n):
+        ham = getir(f"{url}&page={n}", KAYNAK_SINIRI).decode("utf-8", "replace")
+        if html_mi(ham):
+            raise ValueError("liste yerine HTML sayfası döndü")
+        try:
+            v = json.loads(ham)
+        except ValueError:
+            raise ValueError("USOM cevabı okunamadı") from None
+        if not (isinstance(v, dict) and isinstance(v.get("models"), list) and isinstance(v.get("pageCount"), int)):
+            raise ValueError("USOM cevabı beklenen biçimde değil")
+        return [m["url"] for m in v["models"] if isinstance(m, dict) and isinstance(m.get("url"), str)], v["pageCount"]
+
+    hepsi = []
+    for n in range(1, USOM_SAYFA + 1):
+        try:
+            adlar, toplam = sayfa_al(n)
+        except Exception:
+            adlar, toplam = sayfa_al(n)
+        hepsi += adlar
+        if n >= toplam:
+            break
+    return "".join(a + "\n" for a in hepsi)
+
+
 def _kaynak(kategori, ad, url, bicim, getir, dizin):
     """(alan adları, durum satırı, bugün indi mi). Hatada son başarılı kopya kullanılır ve kopyanın üzerine yazılmaz.
     Taban: önceki kopya TABAN_ESIK'ten büyükken yeni liste onun TABAN_ORAN'ından küçükse (kaynak yarım ya da bozuk
@@ -246,7 +274,8 @@ def _kaynak(kategori, ad, url, bicim, getir, dizin):
     listeyi kabul ettirir."""
     eski = _onbellek_oku(_onbellek_yolu(dizin, kategori, url))
     try:
-        ham = getir(url, KAYNAK_SINIRI).decode("utf-8", "replace").lstrip("\ufeff")
+        ham = _usom_indir(getir, url) if bicim == "usom_api" else getir(url, KAYNAK_SINIRI).decode("utf-8", "replace")
+        ham = ham.lstrip("\ufeff")
         if html_mi(ham):
             raise ValueError("liste yerine HTML sayfası döndü")
         alanlar = temizle(ham.splitlines(), bicim)

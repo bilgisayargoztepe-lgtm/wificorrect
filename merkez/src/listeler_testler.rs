@@ -521,6 +521,60 @@ fn mesgul_kilidi_beklemeden_doner() {
     assert!(Kilit::al(&tmp, false).is_ok());
 }
 
+const API: &str = "https://usom/api?type=domain&per-page=9999";
+
+fn usom_uretici() -> Uretici {
+    Uretici { kaynaklar: vec![("zararli", vec![k1("USOM", API, Bicim::UsomApi)])], en_cok: EN_COK }
+}
+
+fn usom_sayfa(adlar: &[&str], toplam: u64) -> Sonuc {
+    let m: Vec<Value> = adlar.iter().map(|a| json!({"id": 1, "url": a, "type": "domain"})).collect();
+    ok(&json!({"totalCount": 3, "count": m.len(), "models": m, "page": 0, "pageCount": toplam}).to_string())
+}
+
+#[test]
+fn usom_api_sayfalari_birlestirir() {
+    let _k = Kayit::bas("test_listeler", "test_usom_api_sayfalari_birlestirir");
+    let d = Y::gecici_dizin();
+    let (s1, s2) = (format!("{API}&page=1"), format!("{API}&page=2"));
+    let t = sahte(&[(&s1, usom_sayfa(&["sahte-kargo.com", "google.com", "yol.com/a"], 2)), (&s2, usom_sayfa(&["Sahte-Banka.xyz"], 2))]);
+    let m = usom_uretici().uret("zararli", &t, &d, SIMDI).unwrap();
+    assert_eq!(m["kaynaklar"], json!([{"ad": "USOM", "sayi": 2}]));
+    assert_eq!(gz_oku(&d.join("zararli.txt.gz")), "sahte-banka.xyz\nsahte-kargo.com\n");
+    assert_eq!(t.cagrilar(), [s1, s2]);
+}
+
+#[test]
+fn usom_api_en_cok_on_sayfa() {
+    let _k = Kayit::bas("test_listeler", "test_usom_api_en_cok_on_sayfa");
+    let d = Y::gecici_dizin();
+    let sayfalar: Vec<(String, Sonuc)> = (1..=12).map(|n| (format!("{API}&page={n}"), usom_sayfa(&[&format!("a{n}.com")], 49))).collect();
+    let t = SahteIndirme::yeni(sayfalar.into_iter().collect());
+    let m = usom_uretici().uret("zararli", &t, &d, SIMDI).unwrap();
+    assert_eq!((m["sayi"].clone(), t.cagrilar().len()), (json!(10), 10));
+}
+
+#[test]
+fn usom_api_eksik_sayfa_ya_da_bozuk_cevap_yarim_liste_yazmaz() {
+    let _k = Kayit::bas("test_listeler", "test_usom_api_eksik_sayfa_ya_da_bozuk_cevap_yarim_liste_yazmaz");
+    let d = Y::gecici_dizin();
+    let (s1, s2) = (format!("{API}&page=1"), format!("{API}&page=2"));
+    let iyi = sahte(&[(&s1, usom_sayfa(&["a.com"], 2)), (&s2, usom_sayfa(&["b.com"], 2))]);
+    usom_uretici().uret("zararli", &iyi, &d, SIMDI).unwrap();
+    for (bozuk, neden) in [
+        (hata("ag yok"), "ag yok"),
+        (ok("<!doctype html><html></html>"), "HTML"),
+        (ok("{yarim"), "okunamadı"),
+        (ok("{\"code\": \"hata\"}"), "beklenen biçimde değil"),
+    ] {
+        let t = sahte(&[(&s1, usom_sayfa(&["yeni.com"], 2)), (&s2, bozuk)]);
+        let m = usom_uretici().uret("zararli", &t, &d, SIMDI + 10.0).unwrap();
+        assert!(m["kaynaklar"][0]["hata"].as_str().unwrap().contains(neden), "{m:?}");
+        assert_eq!(gz_oku(&d.join("zararli.txt.gz")), "a.com\nb.com\n");
+        assert_eq!(t.cagrilar().len(), 3); // ikinci sayfa bir kez daha denenir
+    }
+}
+
 #[test]
 fn gecersiz_utf8_ek_dosyasi_hata_verir_liste_degismez() {
     // Python yalnızca OSError'ı yutar; UnicodeDecodeError uret'ten çıkar: LISTE_HATA, çıkış 1, önceki liste dokunulmaz.

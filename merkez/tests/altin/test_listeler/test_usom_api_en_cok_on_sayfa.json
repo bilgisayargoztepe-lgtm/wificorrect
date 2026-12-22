@@ -1,0 +1,38 @@
+{
+ "bicim": 3,
+ "dosya": "test_listeler",
+ "test": "test_usom_api_en_cok_on_sayfa",
+ "cevaplar": [],
+ "veritabanlari": [],
+ "dosyalar": [
+  {
+   "kaynak/": {
+    "dizin": true
+   },
+   "kaynak/zararli-19104e9e9375.txt.gz": {
+    "metin": "a1.com\na10.com\na2.com\na3.com\na4.com\na5.com\na6.com\na7.com\na8.com\na9.com\n",
+    "gz": true
+   },
+   "zararli.json": {
+    "json": {
+     "kategori": "zararli",
+     "sha256": "4692990877a9b7d66f971ecb937fa9074519b3bc774d9d2b75ff78567f60208a",
+     "sayi": 10,
+     "zaman": "2026-09-21T17:13:20+03:00",
+     "kesildi": false,
+     "kaynaklar": [
+      {
+       "ad": "USOM",
+       "sayi": 10
+      }
+     ]
+    }
+   },
+   "zararli.txt.gz": {
+    "metin": "a1.com\na10.com\na2.com\na3.com\na4.com\na5.com\na6.com\na7.com\na8.com\na9.com\n",
+    "gz": true
+   }
+  }
+ ],
+ "yollar": []
+}

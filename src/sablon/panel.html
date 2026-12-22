@@ -8,8 +8,8 @@
 $favicon_html
 $bas_ek
 <style>
-/* cihaz paneli (2026-10-30, kullanıcı isteği: "arayüzü WhatsApp Web gibi yap", sonra "yeşil yerine kırmızı tonları"): solda dar
-   simge şeridi, liste paneli + ayrıntı paneli, açık gri başlık çubukları, kırmızı vurgu (logodaki mercanın koyu tonları), yuvarlak
+/* cihaz paneli (2026-10-30, kullanıcı isteği: "arayüzü WhatsApp Web gibi yap", sonra kırmızı; 2026-12-22'den beri site ve yönetimle aynı turkuaz): solda dar
+   simge şeridi, liste paneli + ayrıntı paneli, açık gri başlık çubukları, turkuaz vurgu (üstünde koyu yazı), yuvarlak
    avatarlar; bağlı/yedeklendi gibi durumlarda yalnızca küçük yeşil nokta (LED) kalır. Ayrıntıda silik desenli bej zemin üstünde beyaz
    kartlar (desen bizim simgelerimiz: Wi-Fi, kilit, dünya, mesaj, anahtar, kalkan). WhatsApp'ın adı ve logosu kullanılmaz, logo bizim.
    Web yazı tipi yok (CSP yazı tipi yüklemez): sistem yazısı; MAC/IP/kod eş aralıklı, sayılar tablo rakamı. */
@@ -18,7 +18,7 @@ $bas_ek
 --panel:#f0f2f5;--zemin:#fff;--yuzey:#f7f8fa;--ust:#f7f8fa;--duvar:#efeae2;
 --murekkep:#111b21;--murekkep2:#3b4a54;--soluk:#667781;--simge:#54656f;
 --cizgi:#e9edef;--cizgi2:#d1d7db;--hover:#f5f6f6;--secili:#f0f2f5;
---vurgu:#d4402b;--vurgu-koyu:#b23322;--vurgu-acik:#fde4df;
+--vurgu:#21d0c3;--vurgu-ustu:#4fe0d5;--vurgu-koyu:#0b7a73;--vurgu-acik:#d9f5f2;--vurgu-yazi:#14181b;
 --tehlike:#ea0038;--tehlike-acik:#fdecef;--iyi-yazi:#00735b;--dikkat:#b38200;--dikkat-acik:#fff3d4;--not-zemin:#ffeecd;
 --golge:0 1px .5px rgba(11,20,26,.13);
 --desen:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cg fill='none' stroke='%2367737a' stroke-opacity='.11' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath transform='translate(18 18)' d='M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01'/%3E%3Cpath transform='translate(128 26) rotate(12 12 12)' d='M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4'/%3E%3Cpath transform='translate(66 88) rotate(-10 12 12)' d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18'/%3E%3Cpath transform='translate(178 98) rotate(8 12 12)' d='M4 4h16v12H8l-4 4z'/%3E%3Cpath transform='translate(16 152) rotate(-15 12 12)' d='M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 13l9-9M16 8l3 3M18 6l2 2'/%3E%3Cpath transform='translate(118 166)' d='M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z'/%3E%3Cpath transform='translate(196 196) rotate(-12 12 12)' d='M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01'/%3E%3Cpath transform='translate(58 206) rotate(10 12 12)' d='M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8 12l3 3 5-6'/%3E%3C/g%3E%3C/svg%3E");
@@ -30,7 +30,7 @@ html{-webkit-text-size-adjust:100%}
 body{margin:0;background:var(--panel);color:var(--murekkep);font:14.5px/1.5 var(--yazi);-webkit-font-smoothing:antialiased}
 a{color:var(--vurgu-koyu);text-decoration:none}
 a:hover{text-decoration:underline}
-:focus-visible{outline:2px solid var(--vurgu);outline-offset:2px}
+:focus-visible{outline:2px solid var(--vurgu-koyu);outline-offset:2px}
 svg.simge{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .gizli{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 h1,h2,h3{margin:0;font-weight:500}
@@ -66,7 +66,7 @@ main{min-width:0;min-height:0;height:100vh;background:var(--zemin)}
 .avatar{display:inline-grid;place-items:center;flex:none;width:49px;height:49px;border-radius:50%;background:#dfe5e7;color:#fff;font-size:17px;font-weight:600;overflow:hidden}
 .avatar svg.simge{width:24px;height:24px}
 .avatar.kisi svg{display:block;width:100%;height:100%;fill:#fff;stroke:none}
-.yan-isletme .avatar{width:40px;height:40px;background:var(--vurgu);font-size:14px;letter-spacing:.02em}
+.yan-isletme .avatar{width:40px;height:40px;background:var(--vurgu);color:var(--vurgu-yazi);font-size:14px;letter-spacing:.02em}
 button.cikis{width:44px;height:44px;min-height:0;padding:0;border:0;border-radius:50%;background:transparent;color:var(--simge);box-shadow:none}
 button.cikis span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 button.cikis svg{width:22px;height:22px}
@@ -219,7 +219,7 @@ input[type=text],input[type=password],input[type=number],input[type=date],input[
 textarea{display:block;width:100%;max-width:52rem;min-height:12rem;padding:10px 12px;border:1px solid transparent;border-radius:8px;background:var(--panel);color:var(--murekkep);font:inherit;font-size:14.5px;line-height:1.55;resize:vertical}
 input::placeholder,textarea::placeholder{color:#8696a0}
 input:hover,select:hover,textarea:hover{background:#e9edef}
-input:focus,select:focus,textarea:focus{outline:none;background:var(--zemin);border-color:var(--vurgu);box-shadow:0 0 0 1px var(--vurgu)}
+input:focus,select:focus,textarea:focus{outline:none;background:var(--zemin);border-color:var(--vurgu-koyu);box-shadow:0 0 0 1px var(--vurgu-koyu)}
 fieldset{margin:18px 0 0;padding:6px 16px 16px;border:1px solid var(--cizgi2);border-radius:8px;max-width:52rem}
 legend{padding:0 6px;font-size:13.5px;font-weight:500;color:var(--murekkep2)}
 .alt{margin:16px 0 0;color:var(--soluk);font-size:13.5px}
@@ -227,7 +227,7 @@ legend{padding:0 6px;font-size:13.5px;font-weight:500;color:var(--murekkep2)}
 .metin-onizleme p,.metin-onizleme ul{margin:0 0 .6em}.metin-onizleme ul{padding-left:1.25em}.metin-onizleme>:last-child{margin-bottom:0}
 details.metin-duzenle{margin-top:10px}details.metin-duzenle summary{cursor:pointer;font-size:13.5px;font-weight:500;color:var(--vurgu-koyu)}details.metin-duzenle[open] summary{margin-bottom:8px}
 label.secim{display:flex;align-items:center;gap:10px;min-height:34px;margin:10px 0 0;font-weight:400;font-size:14.5px;color:var(--murekkep);cursor:pointer}
-input[type=checkbox],input[type=radio]{width:18px;height:18px;margin:0;accent-color:var(--vurgu)}
+input[type=checkbox],input[type=radio]{width:18px;height:18px;margin:0;accent-color:var(--vurgu-koyu)}
 .satir{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 14px}
 .satir label{margin:0 0 6px}
 .satir input:not([type=checkbox]):not([type=radio]),.satir select{width:15rem}
@@ -243,8 +243,8 @@ details.gelismis{margin-top:20px}details.gelismis summary{cursor:pointer;font-si
 td input.kisa{display:inline-block;width:10rem;min-height:32px;padding:3px 9px;font-size:13px;vertical-align:middle}
 
 /* düğmeler: hap biçimli; birincil yeşil, ikincil beyaz */
-button,.dugme{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 20px;border:1px solid var(--vurgu);border-radius:24px;background:var(--vurgu);color:#fff;font:inherit;font-size:14px;font-weight:500;line-height:1;text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color var(--hiz),border-color var(--hiz),box-shadow var(--hiz),color var(--hiz)}
-button:hover,.dugme:hover{background:var(--vurgu-koyu);border-color:var(--vurgu-koyu);color:#fff;text-decoration:none;box-shadow:0 1px 3px rgba(11,20,26,.16)}
+button,.dugme{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 20px;border:1px solid var(--vurgu);border-radius:24px;background:var(--vurgu);color:var(--vurgu-yazi);font:inherit;font-size:14px;font-weight:500;line-height:1;text-decoration:none;white-space:nowrap;cursor:pointer;transition:background-color var(--hiz),border-color var(--hiz),box-shadow var(--hiz),color var(--hiz)}
+button:hover,.dugme:hover{background:var(--vurgu-ustu);border-color:var(--vurgu-ustu);color:var(--vurgu-yazi);text-decoration:none;box-shadow:0 1px 3px rgba(11,20,26,.16)}
 button:active{transform:translateY(.5px)}
 button.ikincil,.dugme.ikincil,details.yavas summary{background:var(--zemin);color:var(--murekkep2);border-color:var(--cizgi2)}
 button.ikincil:hover,.dugme.ikincil:hover,details.yavas summary:hover{background:var(--hover);border-color:var(--cizgi2);color:var(--murekkep)}

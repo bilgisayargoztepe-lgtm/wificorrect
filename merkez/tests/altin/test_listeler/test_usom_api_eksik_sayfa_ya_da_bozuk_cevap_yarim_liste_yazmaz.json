@@ -1,0 +1,42 @@
+{
+ "bicim": 3,
+ "dosya": "test_listeler",
+ "test": "test_usom_api_eksik_sayfa_ya_da_bozuk_cevap_yarim_liste_yazmaz",
+ "cevaplar": [],
+ "veritabanlari": [],
+ "dosyalar": [
+  {
+   "kaynak/": {
+    "dizin": true
+   },
+   "kaynak/zararli-19104e9e9375.txt.gz": {
+    "metin": "a.com\nb.com\n",
+    "gz": true
+   },
+   "zararli.json": {
+    "json": {
+     "kategori": "zararli",
+     "sha256": "18352c8245cbba65ec25cb456df9b53edec15d7d25560e34a80944be44abea75",
+     "sayi": 2,
+     "zaman": "2026-09-21T17:13:20+03:00",
+     "kesildi": false,
+     "kaynaklar": [
+      {
+       "ad": "USOM",
+       "sayi": 2,
+       "hata": "USOM cevabı beklenen biçimde değil",
+       "eski": true
+      }
+     ],
+     "hata": "Hiçbir kaynak indirilemedi; önceki liste kullanılıyor.",
+     "hata_zaman": "2026-09-21T17:13:30+03:00"
+    }
+   },
+   "zararli.txt.gz": {
+    "metin": "a.com\nb.com\n",
+    "gz": true
+   }
+  }
+ ],
+ "yollar": []
+}

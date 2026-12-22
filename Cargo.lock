@@ -572,7 +572,7 @@ dependencies = [
 
 [[package]]
 name = "wificorrect"
-version = "0.4.34"
+version = "0.4.35"
 dependencies = [
  "flate2",
  "getrandom",

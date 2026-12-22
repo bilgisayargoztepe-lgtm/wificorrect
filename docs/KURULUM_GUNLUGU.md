@@ -1691,3 +1691,8 @@ Kullanıcı: "bağlandınız sayfası yerine çok fazla istek uyarısı verdi am
 - **Chrome uyarısı düzeltilemez:** Chrome (154'ten beri varsayılan) önce adresin https'ini dener, olmayınca sorar. Adres Microsoft'un olduğu için geçerli sertifika verilemez. Misafir "Siteye devam et"e basar.
 - **Pencerenin kendiliğinden açılması** Windows'un kararıdır; portalın cevabı (302) Microsoft'un beklediği cevaptır.
 - **0.4.34:** kullanıcı Windows'ta denedi, "Çok fazla istek" çıkmadı, sayfa ekranda kaldı. Sayfadaki "üstteki Bitti ya da Tamam düğmesi" bilgisayarda yok: Windows ve Linux'ta "Bu sekmeyi kapatıp internette gezinmeye devam edebilirsiniz." yazar.
+
+## USOM listesi yeni adreste, cihaz paneli turkuaz (2026-12-22, merkez + cihaz 0.4.35)
+- **USOM:** `usom.gov.tr/url-list.txt` artık API belgesine (HTML) yönleniyor, bu yüzden `wc-listeler` her gün hata veriyordu. Kaynak `siberguvenlik.gov.tr/api/address/index?type=domain` oldu (JSON, sayfada en çok 9999 kayıt, en yeni önce). En yeni 10 sayfa alınır: yaklaşık 100 bin alan adı, son 18 ay. Toplam 487 bin kayıt alınmaz; kategori sınırı 300 bin ve USOM ilk sırada olduğundan HaGeZi listesini dışarıda bırakırdı. VDS'de ölçüm: 10 istek 32 sn, adreslerin 99.507'si önceki listede yoktu.
+- Bir sayfa iki denemede de inmezse ya da cevap bozuksa yarım liste yazılmaz, son başarılı kopya kullanılır.
+- **Cihaz paneli:** vurgu rengi kırmızıdan site ve Yönetim'deki turkuaza geçti. Turkuaz `#21D0C3` üstünde koyu yazı, bağlantılar `#0B7A73`. Silme ve uyarı renkleri kırmızı kaldı. Misafir giriş sayfaları değişmedi.

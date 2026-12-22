@@ -122,6 +122,7 @@ const METINLER: &[(&str, &str, &str)] = &[
     ("basarili_baslik", "Bağlandınız", "You are connected"),
     ("basarili_metin", "$site Wi-Fi'ye bağlandınız, internet kullanıma hazır.", "You are connected to $site Wi-Fi; the internet is ready to use."),
     ("basarili_not", "Bu pencere kendiliğinden kapanmazsa üstteki <b>Bitti</b> ya da <b>Tamam</b> düğmesine basarak kapatabilirsiniz.", "If this window does not close by itself, tap <b>Done</b> or <b>OK</b> at the top to close it."),
+    ("basarili_not_pc", "Bu sekmeyi kapatıp internette gezinmeye devam edebilirsiniz.", "You can close this tab and keep browsing."),
     ("hata_baslik", "Bir sorun oluştu", "Something went wrong"),
     ("basa_don", "Başa dön", "Start over"),
     // hata ve bilgi iletileri

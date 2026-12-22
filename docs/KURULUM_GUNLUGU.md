@@ -1690,3 +1690,4 @@ Kullanıcı: "bağlandınız sayfası yerine çok fazla istek uyarısı verdi am
 - **Bağlandınız sayfası:** hedef Windows'un denetim adresiyse sayfa kendiliğinden yönlenmez, ekranda kalır.
 - **Chrome uyarısı düzeltilemez:** Chrome (154'ten beri varsayılan) önce adresin https'ini dener, olmayınca sorar. Adres Microsoft'un olduğu için geçerli sertifika verilemez. Misafir "Siteye devam et"e basar.
 - **Pencerenin kendiliğinden açılması** Windows'un kararıdır; portalın cevabı (302) Microsoft'un beklediği cevaptır.
+- **0.4.34:** kullanıcı Windows'ta denedi, "Çok fazla istek" çıkmadı, sayfa ekranda kaldı. Sayfadaki "üstteki Bitti ya da Tamam düğmesi" bilgisayarda yok: Windows ve Linux'ta "Bu sekmeyi kapatıp internette gezinmeye devam edebilirsiniz." yazar.

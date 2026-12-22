@@ -653,6 +653,7 @@ impl Portal {
         // Servis sayfası her zaman http (sertifikadan bağımsız); diğerleri HTTPS açıksa https
         let kok = if page.tpl == "servis" { self.http_taban() } else { self.taban() };
         values.insert("portal", kok);
+        values.insert("kapat_html", dil::m(d, "basarili_not").into());
         for (k, v) in &page.ctx {
             values.insert(k, v.clone());
         }
@@ -1668,6 +1669,12 @@ fn respond(req: tiny_http::Request, code: u16, body: String, ctype: &str, extra:
     let _ = req.respond(resp);
 }
 
+/// Giriş sayfasını olağan tarayıcı sekmesinde açan işletim sistemleri: "Bitti"/"Tamam" düğmesi yoktur. Mac sayılmaz: giriş
+/// penceresinde düğme vardır, iPad de kendini Mac diye tanıtır.
+fn bilgisayar_mi(ua: &str) -> bool {
+    !ua.contains("Android") && ["Windows NT", "X11"].iter().any(|s| ua.contains(s))
+}
+
 /// Yabancı ada (nft'nin 80 → 8080 çevirdiği) gelen isteği yönlendirir ve bağlantıyı kapattırır. Açık kalırsa tarayıcı girişten
 /// sonra da aynı bağlantıyı kullanır, istek internete değil yine portala gelir: "Bağlandınız" ile portal arasında döner, istek
 /// sınırına takılırdı (2026-12-22, Windows + Chrome). tiny_http `Connection` başlığını yazdırmadığı için cevap elle yazılır.
@@ -1743,7 +1750,7 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request, guvenli
     let mac = mac.as_deref();
     let method = req.method().clone();
     let mut extra = vec![];
-    let page = match method {
+    let mut page = match method {
         tiny_http::Method::Get | tiny_http::Method::Head => match path {
             "/" => {
                 if q.get("dil").and_then(|v| dil::Dil::coz(v)).is_some() {
@@ -1814,6 +1821,9 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request, guvenli
         }
         _ => return text(req, 405, dil::m(d, "istek_desteklenmez")),
     };
+    if bilgisayar_mi(&baslik(&req, "User-Agent")) {
+        page.ctx.push(("kapat_html", dil::m(page.dil, "basarili_not_pc").into()));
+    }
     let html = p.render(&page);
     let csp_kok = if page.tpl == "servis" { p.http_taban() } else { base };
     respond(req, 200, html, "text/html; charset=utf-8", extra, &csp_kok);
@@ -3639,6 +3649,36 @@ mod tests {
             assert_eq!(durum(get_istek("/", "{host}")), "200", "{i}");
         }
         assert_eq!(durum(get_istek("/", "{host}")), "429");
+    }
+
+    /// Windows'ta "Bitti ya da Tamam düğmesi" yazıyordu, öyle bir düğme yok (2026-12-22).
+    #[test]
+    fn bilgisayarda_bitti_dugmesi_yazmaz() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let mut t = setup(|c| {
+            c.main.router_ip = "127.0.0.1".into();
+            c.main.portal_port = port;
+            c.main.subnet = "127.0.0.0/8".into();
+        });
+        let kiralar = t.root.join("dnsmasq.leases");
+        std::fs::write(&kiralar, format!("4102444800 {MAC} 127.0.0.1 telefon *\n")).unwrap();
+        t.p.cfg.main.leases_file = kiralar.to_string_lossy().into();
+        assert_eq!(login(&t, MAC, "127.0.0.1", "5334553132").tpl, "basarili");
+        let sayfa = |ua: &str, dil: &str| {
+            let c = http_istek(&t, &server, &get_istek(&format!("/?dil={dil}"), "{host}").replace("Connection:", &format!("User-Agent: {ua}\r\nConnection:")));
+            assert!(c.starts_with("HTTP/1.1 200"), "{c}");
+            c
+        };
+        const WINDOWS: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/159.0.0.0 Safari/537.36";
+        let c = sayfa(WINDOWS, "tr");
+        assert!(c.contains("Bu sekmeyi kapatıp") && !c.contains("<b>Bitti</b>"), "{c}");
+        assert!(sayfa(WINDOWS, "en").contains("You can close this tab"));
+        for ua in ["Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", "Mozilla/5.0 (Linux; Android 15; SM-S921B)", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"] {
+            let c = sayfa(ua, "tr");
+            assert!(c.contains("<b>Bitti</b>") && !c.contains("Bu sekmeyi kapatıp"), "{ua}");
+        }
+        assert!(bilgisayar_mi("Mozilla/5.0 (X11; Linux x86_64)") && !bilgisayar_mi(""));
     }
 
     #[test]

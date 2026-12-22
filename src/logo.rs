@@ -1,4 +1,4 @@
-//! wificorrect_ logosu ve sekme simgesi (2026-10-24, kullanıcının logo kiti: Desktop/logo; harfler yola çevrilmiş, yazı tipi
+//! wificorrect_ logosu ve sekme simgesi (2026-10-24, kullanıcının logo kiti; 2026-12-22'den beri sitedeki turkuaz, ince W'li çizim; harfler yola çevrilmiş, yazı tipi
 //! gerekmez). Dosyalar `src/sablon/logo/` altında; Rust merkez de bunları gömer (Python silinene kadar
 //! `scripts/sunucu/merkez/logo/`'da kopyası durur). Sayfaya gömülür: panelin CSP'si (`img-src data:`) ve merkezin cihaz bloğundaki CSP dosya sunmaya izin
 //! vermez, satır içi SVG ve `data:` simgesi CSP'ye takılmaz (cihaz ile merkez hangi sırayla güncellenirse güncellensin).
@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-/// Açık zemin: antrasit "wifi" + mercan "correct_" (oturumsuz sayfaların beyaz üst şeridi)
+/// Açık zemin: antrasit "wifi" + turkuaz "correct_" (oturumsuz sayfaların beyaz üst şeridi)
 const LOGO_ACIK: &str = include_str!("sablon/logo/logo-acik.svg");
 /// Sekme simgesi: W_ uygulama ikonu (SVG destekleyen tarayıcılar) ve 32 px PNG (ötekiler)
 const FAVICON_SVG: &str = include_str!("sablon/logo/favicon.svg");
@@ -86,8 +86,8 @@ mod tests {
             assert!(svg.trim_start().starts_with("<svg ") && svg.trim_end().ends_with("</svg>") && svg.contains("viewBox="), "{svg}");
             assert!(!svg.contains("<script") && !svg.contains("href="), "SVG dışarıya bağlanmaz ve betik taşımaz");
         }
-        // açık zemin: antrasit "wifi" + mercan "correct_"; ikon antrasit zeminli
-        assert!(LOGO_ACIK.contains("#293133") && LOGO_ACIK.contains("#FF6247"));
+        // açık zemin: antrasit "wifi" + turkuaz "correct_"; ikon antrasit zeminli
+        assert!(LOGO_ACIK.contains("#293133") && LOGO_ACIK.contains("#21D0C3"));
         assert!(FAVICON_SVG.contains("fill=\"#293133\"") && FAVICON_SVG.contains("skewX"), "W_ ikonu (alt çizgili)");
         assert!(FAVICON_PNG.starts_with(b"\x89PNG\r\n\x1a\n"));
     }

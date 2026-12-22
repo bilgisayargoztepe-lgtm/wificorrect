@@ -1667,3 +1667,7 @@ Kullanıcı isteği: "kullanıcı farklı bir cihazı aynı numaradan bağladı�
   Otel/yurt misafir kodu değişmedi. Üyelik bir kez açıldıktan sonra (`<state_root>/uyelik-acildi`) sertifika yoksa şifresiz forma dönülmez, "Giriş hizmeti hazırlanıyor" görünür.
 - **Panel:** Kayıtlar → Üyeler (gerekçe ister, her bakış denetime yazılır). Silme önce merkezden yapılır, sonra o numaranın bütün oturumları kapanır (`neden=uye_silindi`); 5651 dosyalarına dokunulmaz.
 - **Uyarı:** sağlık raporunda `sertifika_gun`; Yönetim'de 20 gün kala uyarı, 7 gün kala SMS.
+
+## Turkuaz, ince W'li logo (2026-12-22, cihaz 0.4.32)
+Kullanıcı: "captiveportaldaki logo da eski kalmış". Giriş sayfasının alt bilgisi, cihaz paneli ve sekme simgesi artık wificorrect.com ile aynı çizimi kullanır (mercan `#FF6247` yerine turkuaz `#21D0C3`, W çizgisi 148 yerine 128, ikonda 185 yerine 143).
+Yalnız `src/sablon/logo/` ve kopyası `scripts/sunucu/merkez/logo/` değişti; davranış aynı. Merkez paneli aynı dosyaları gömer, yeni logo orada bir sonraki merkez kurulumuyla görünür. Panelin kırmızı vurgu renkleri değişmedi.

@@ -41,6 +41,16 @@ pub fn safe_dst(dst: &str) -> String {
     }
 }
 
+/// Başarı sayfasının kendiliğinden yönlenmesi. Windows'un ağ denetimi adresinde (tarayıcıyı `/redirect` ile o açar) yönlenilmez:
+/// gidilecek bir yer değildir, "Bağlandınız" sayfası ekranda kalır (2026-12-22).
+fn yonlen_html(dst: &str, sn: u32) -> String {
+    let ana = dst.split_once("://").map_or("", |(_, k)| k).split(['/', '?', '#', ':']).next().unwrap_or("").to_ascii_lowercase();
+    if ["msftconnecttest.com", "msftncsi.com"].iter().any(|a| ana == *a || ana.ends_with(&format!(".{a}"))) {
+        return String::new();
+    }
+    format!("<meta http-equiv=\"refresh\" content=\"{sn};url={}\">", html_escape(if dst.is_empty() { AFTER_LOGIN_URL } else { dst }))
+}
+
 /// Kayan pencere sayacı. ponytail: anahtarlar bellekten silinmez; kafe ölçeğinde önemsiz, gerekirse periyodik temizlik.
 #[derive(Default)]
 pub struct RateLimiter(Mutex<HashMap<String, VecDeque<f64>>>);
@@ -766,8 +776,7 @@ impl Portal {
 
     /// JS yok (CSP): 1 sn sonra yönlen. Telefonların giriş penceresi interneti görünce kendini kapatır.
     fn success_page(&self, dst: &str, d: Dil) -> Page {
-        let target = html_escape(if dst.is_empty() { AFTER_LOGIN_URL } else { dst });
-        Page::new("basarili", vec![("bas_html", format!("<meta http-equiv=\"refresh\" content=\"1;url={target}\">"))], d)
+        Page::new("basarili", vec![("bas_html", yonlen_html(dst, 1))], d)
     }
 
     fn audit(&self, olay: &str, ip: &str, mac: &str, phone: &str, ek: &str) {
@@ -1659,9 +1668,24 @@ fn respond(req: tiny_http::Request, code: u16, body: String, ctype: &str, extra:
     let _ = req.respond(resp);
 }
 
+/// Yabancı ada (nft'nin 80 → 8080 çevirdiği) gelen isteği yönlendirir ve bağlantıyı kapattırır. Açık kalırsa tarayıcı girişten
+/// sonra da aynı bağlantıyı kullanır, istek internete değil yine portala gelir: "Bağlandınız" ile portal arasında döner, istek
+/// sınırına takılırdı (2026-12-22, Windows + Chrome). tiny_http `Connection` başlığını yazdırmadığı için cevap elle yazılır.
+fn yonlendir_kapat(req: tiny_http::Request, to: &str) {
+    use std::io::Write;
+    let to: String = to.chars().filter(|c| !c.is_control()).collect();
+    let mut w = req.into_writer();
+    let _ = write!(w, "HTTP/1.1 302 Found\r\nLocation: {to}\r\nCache-Control: no-store\r\nServer: hotspot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    let _ = w.flush();
+}
+
 fn baslik(req: &tiny_http::Request, ad: &'static str) -> String {
     req.headers().iter().find(|h| h.field.equiv(ad)).map(|h| h.value.as_str().to_string()).unwrap_or_default()
 }
+
+/// Bir IP'nin dakikada en çok istek sayısı: portalın kendi sayfaları / yabancı ada gidip yönlendirilenler.
+const SAYFA_SINIRI: usize = 30;
+const YABANCI_SINIRI: usize = 300;
 
 /// `guvenli`: istek 443'teki HTTPS dinleyicisinden geldi. HTTPS açıkken http yalnızca yönlendirir (Servis hariç): formlar ve
 /// parolalar http'de hiç işlenmez. Telefonların "ağda oturum açın" denetimi http ile gelir ve buradan https'e gider.
@@ -1683,11 +1707,13 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request, guvenli
     let dil_sec = |acik: Option<&str>| dil::sec(acik, dil::cerezden(&cerez), Some(al.as_str()).filter(|a| !a.is_empty()));
     let d = dil_sec(q.get("dil").map(String::as_str));
     let now = ortak::monotonic();
-    if per_ip.count(&ip, 60.0, now) >= 30 {
+    let host = baslik(&req, "Host");
+    // Bilgisayarın arka plan istekleri (yabancı ad) ayrı ve geniş sayılır: misafirin kendi sayfa hakkını tüketmesin
+    let (anahtar, sinir) = if !guvenli && host != p.host { (format!("{ip} yabanci"), YABANCI_SINIRI) } else { (ip.clone(), SAYFA_SINIRI) };
+    if per_ip.count(&anahtar, 60.0, now) >= sinir {
         return text(req, 429, dil::m(d, "cok_istek"));
     }
-    per_ip.hit(&ip, now);
-    let host = baslik(&req, "Host");
+    per_ip.hit(&anahtar, now);
     if let (true, Some(ad)) = (guvenli, https.as_deref()) {
         // HTTPS'te yalnızca cihazın kendi adı: başka adla gelen (IP, eski ad) adıyla yeniden açılsın
         if host != ad && host != format!("{ad}:443") {
@@ -1700,7 +1726,7 @@ fn handle(p: &Portal, per_ip: &RateLimiter, mut req: tiny_http::Request, guvenli
         // nft'nin 80 → 8080 yönlendirdiği yabancı istek: portala gönder, gitmek istediği adresi hatırla
         let dst = if host.is_empty() { String::new() } else { safe_dst(&format!("http://{host}{url}")) };
         let q = if dst.is_empty() { String::new() } else { format!("?dst={}", pct_encode(&dst)) };
-        return git(req, format!("{base}/{q}"));
+        return yonlendir_kapat(req, &format!("{base}/{q}"));
     }
     if !guvenli && https.is_some() && path != "/servis" {
         if *req.method() != tiny_http::Method::Post {
@@ -3573,6 +3599,57 @@ mod tests {
         // telefonun "ağda oturum açın" denetimi (yabancı ad): gitmek istediği adresle https giriş sayfasına
         let c = http_istek(&t, &server, &get_istek("/generate_204", "connectivitycheck.gstatic.com"));
         assert_eq!(konum(&c), format!("{k}/?dst=http%3A%2F%2Fconnectivitycheck.gstatic.com%2Fgenerate_204"));
+    }
+
+    /// Windows + Chrome (2026-12-22): girişten sonra eski bağlantı yeniden kullanılınca portal kendi kendine dönüyordu.
+    #[test]
+    fn yabanci_istek_baglantiyi_kapattirir() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        https_ac(&t);
+        let c = http_istek(&t, &server, &get_istek("/redirect", "www.msftconnecttest.com"));
+        assert!(c.starts_with("HTTP/1.1 302") && c.contains("\r\nConnection: close\r\n") && c.contains("\r\nContent-Length: 0\r\n"), "{c}");
+        assert_eq!(konum(&c), format!("https://{HTTPS_AD}/?dst=http%3A%2F%2Fwww.msftconnecttest.com%2Fredirect"));
+    }
+
+    #[test]
+    fn arka_plan_istekleri_sayfa_hakkini_tuketmez() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let t = https_setup(&server);
+        let rl = RateLimiter::default();
+        let durum = |istek: String| {
+            let port = server.server_addr().to_ip().unwrap().port();
+            let istek = istek.replace("{host}", &format!("127.0.0.1:{port}"));
+            let istemci = std::thread::spawn(move || {
+                use std::io::Write;
+                let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                s.write_all(istek.as_bytes()).unwrap();
+                let mut c = String::new();
+                let _ = s.read_to_string(&mut c);
+                c.split(' ').nth(1).unwrap_or("").to_string()
+            });
+            handle(&t.p, &rl, server.recv().unwrap(), false);
+            istemci.join().unwrap()
+        };
+        for i in 0..YABANCI_SINIRI {
+            assert_eq!(durum(get_istek("/x", "ornek.com")), "302", "{i}");
+        }
+        assert_eq!(durum(get_istek("/x", "ornek.com")), "429");
+        for i in 0..SAYFA_SINIRI {
+            assert_eq!(durum(get_istek("/", "{host}")), "200", "{i}");
+        }
+        assert_eq!(durum(get_istek("/", "{host}")), "429");
+    }
+
+    #[test]
+    fn windows_denetim_adresine_yonlenilmez() {
+        for a in ["http://www.msftconnecttest.com/redirect", "http://WWW.msftncsi.com/ncsi.txt", "http://msftconnecttest.com:80/"] {
+            assert_eq!(yonlen_html(a, 1), "", "{a}");
+        }
+        for a in ["http://captive.apple.com/hotspot-detect.html", "http://ornek.com/?u=msftconnecttest.com", "http://sahtemsftconnecttest.com/"] {
+            assert_eq!(yonlen_html(a, 3), format!("<meta http-equiv=\"refresh\" content=\"3;url={a}\">"));
+        }
+        assert!(yonlen_html("", 1).contains(AFTER_LOGIN_URL));
     }
 
     #[test]

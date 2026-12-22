@@ -287,8 +287,58 @@ def test_kaynaklar_kategoriler_ve_vpn_listesi_yok():
     assert L.KATEGORILER["zararli"] == "Zararlı ve dolandırıcı siteler"
     for k, ks in L.KAYNAKLAR.items():
         for ad, url, bicim in ks:
-            assert url.startswith("https://") and bicim in ("hosts", "duz", "adblock", "usom")
+            assert url.startswith("https://") and bicim in ("hosts", "duz", "adblock", "usom_api")
             assert "doh-vpn-proxy-bypass" not in url and "vpn" not in url.lower()
+
+
+API = "https://usom/api?type=domain&per-page=9999"
+
+
+def usom_sayfa(adlar, toplam):
+    return json.dumps({"totalCount": 3, "count": len(adlar), "page": 0, "pageCount": toplam,
+                       "models": [{"id": 1, "url": a, "type": "domain"} for a in adlar]}).encode()
+
+
+def test_usom_api_sayfalari_birlestirir():
+    eski = kaynaklar_koy({"zararli": [("USOM", API, "usom_api")]})
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            cagri = []
+            f = {API + "&page=1": usom_sayfa(["sahte-kargo.com", "google.com", "yol.com/a"], 2),
+                 API + "&page=2": usom_sayfa(["Sahte-Banka.xyz"], 2)}
+            m = L.uret("zararli", sahte(f, cagri), tmp, SIMDI)
+            assert m["kaynaklar"] == [{"ad": "USOM", "sayi": 2}]
+            assert gz_oku(os.path.join(tmp, "zararli.txt.gz")) == "sahte-banka.xyz\nsahte-kargo.com\n"
+            assert cagri == [API + "&page=1", API + "&page=2"]
+    finally:
+        L.KAYNAKLAR = eski
+
+
+def test_usom_api_en_cok_on_sayfa():
+    eski = kaynaklar_koy({"zararli": [("USOM", API, "usom_api")]})
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            cagri = []
+            f = {f"{API}&page={n}": usom_sayfa([f"a{n}.com"], 49) for n in range(1, 13)}
+            assert L.uret("zararli", sahte(f, cagri), tmp, SIMDI)["sayi"] == 10 == len(cagri)
+    finally:
+        L.KAYNAKLAR = eski
+
+
+def test_usom_api_eksik_sayfa_ya_da_bozuk_cevap_yarim_liste_yazmaz():
+    eski = kaynaklar_koy({"zararli": [("USOM", API, "usom_api")]})
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            s1, s2 = API + "&page=1", API + "&page=2"
+            L.uret("zararli", sahte({s1: usom_sayfa(["a.com"], 2), s2: usom_sayfa(["b.com"], 2)}, []), tmp, SIMDI)
+            for bozuk, neden in ((OSError("ag yok"), "ag yok"), (b"<!doctype html><html></html>", "HTML"), (b"{yarim", "okunamadı"),
+                                 (b'{"code": "hata"}', "beklenen biçimde değil")):
+                cagri = []
+                m = L.uret("zararli", sahte({s1: usom_sayfa(["yeni.com"], 2), s2: bozuk}, cagri), tmp, SIMDI + 10)
+                assert neden in m["kaynaklar"][0]["hata"], m
+                assert gz_oku(os.path.join(tmp, "zararli.txt.gz")) == "a.com\nb.com\n" and len(cagri) == 3
+    finally:
+        L.KAYNAKLAR = eski
 
 
 def test_main_uretir_ve_hareket():

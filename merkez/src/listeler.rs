@@ -29,6 +29,8 @@ const EK_AD: &str = "Elle eklenenler";
 /// Küçük liste tabanı: önceki kopya `TABAN_ESIK`'ten büyükken yeni liste onun `TABAN_ORAN`ından küçükse hata.
 const TABAN_ESIK: usize = 1000;
 const TABAN_ORAN: f64 = 0.5;
+/// USOM API'sinden en çok bu kadar sayfa (sayfada 9999 kayıt, API'nin üst sınırı).
+const USOM_SAYFA: u64 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bicim {
@@ -36,6 +38,8 @@ pub enum Bicim {
     Duz,
     Adblock,
     Usom,
+    /// USOM'un sayfalı JSON API'si; `url` sayfa numarasız adrestir (`usom_indir`).
+    UsomApi,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -49,8 +53,9 @@ pub struct Kaynak {
 // - HaGeZi DNS Blocklists (GPL-3.0). "wildcard/*-onlydomains": satır başına alan adı, alt adları kapsar. "doh-vpn-proxy-bypass"
 //   listesi BİLEREK kullanılmaz (iş VPN'lerini kırar; kullanıcı kararı 2026-10-14).
 // - StevenBlack/hosts "porn" eki (MIT; eki oluşturan kaynakların kendi lisansları var).
-// - USOM zararlı bağlantılar (kamuya açık). 2026-10-14'te adres siberguvenlik.gov.tr'ye yönleniyor; HTML dönerse kaynak
-//   hatalı sayılır ve son başarılı kopyası kullanılır.
+// - USOM / Siber Güvenlik Başkanlığı zararlı adresler (kamuya açık API; belgesi siberguvenlik.gov.tr/api). Eski düz metin
+//   `usom.gov.tr/url-list.txt` artık yok (2026-12-22). En yeni kayıt önce gelir; toplam ~487 bin alan adının en yeni
+//   `USOM_SAYFA` sayfası alınır (~100 bin, son 18 ay): oltalama siteleri kısa ömürlüdür, kategori sınırı da 300 bin.
 pub fn varsayilan_kaynaklar() -> Vec<(&'static str, Vec<Kaynak>)> {
     let k = |ad, url, bicim| Kaynak { ad, url, bicim };
     vec![
@@ -76,7 +81,7 @@ pub fn varsayilan_kaynaklar() -> Vec<(&'static str, Vec<Kaynak>)> {
         (
             "zararli",
             vec![
-                k("USOM zararlı bağlantılar", "https://www.usom.gov.tr/url-list.txt", Bicim::Usom),
+                k("USOM zararlı bağlantılar", "https://siberguvenlik.gov.tr/api/address/index?type=domain&per-page=9999", Bicim::UsomApi),
                 k(
                     "HaGeZi Threat Intelligence (mini)",
                     "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt",
@@ -221,7 +226,7 @@ fn adaylar(satir: &str, bicim: Bicim) -> Vec<String> {
         Bicim::Hosts => py_bol(s).into_iter().skip(1).map(String::from).collect(),
         Bicim::Duz => vec![py_bol(s)[0].to_string()],
         Bicim::Adblock => adblock_ad(s).map(|a| vec![a.to_string()]).unwrap_or_default(),
-        Bicim::Usom => usom_ad(py_bol(s)[0]).into_iter().collect(),
+        Bicim::Usom | Bicim::UsomApi => usom_ad(py_bol(s)[0]).into_iter().collect(),
     }
 }
 
@@ -324,6 +329,35 @@ pub fn html_mi(ham: &str) -> bool {
     bas.starts_with('<') || bas.contains("<html") || bas.contains("<!doctype")
 }
 
+/// USOM API'sinin en yeni sayfaları → satır başına bir adres. Bir sayfa iki denemede de inmezse ya da beklenen biçimde
+/// değilse kaynak hatalıdır (yarım liste yazılmaz, son başarılı kopya kullanılır).
+fn usom_indir(t: &dyn Tasiyici, url: &str) -> Result<String, String> {
+    let sayfa_al = |n: u64| -> Result<(Vec<String>, u64), String> {
+        let ham = crate::surumler::getir(t, &format!("{url}&page={n}"), KAYNAK_SINIRI)?;
+        let ham = String::from_utf8_lossy(&ham);
+        if html_mi(&ham) {
+            return Err("liste yerine HTML sayfası döndü".into());
+        }
+        let v: Value = serde_json::from_str(&ham).map_err(|_| "USOM cevabı okunamadı".to_string())?;
+        let (Some(m), Some(toplam)) = (v["models"].as_array(), v["pageCount"].as_u64()) else {
+            return Err("USOM cevabı beklenen biçimde değil".into());
+        };
+        Ok((m.iter().filter_map(|x| x["url"].as_str()).map(String::from).collect(), toplam))
+    };
+    let mut hepsi = String::new();
+    for n in 1..=USOM_SAYFA {
+        let (adlar, toplam) = sayfa_al(n).or_else(|_| sayfa_al(n))?;
+        for a in &adlar {
+            hepsi.push_str(a);
+            hepsi.push('\n');
+        }
+        if n >= toplam {
+            break;
+        }
+    }
+    Ok(hepsi)
+}
+
 /// Python `str(h) or type(h).__name__` (200 karaktere kırpılır).
 fn hata_metni(h: &str) -> String {
     let m = if h.is_empty() { "Exception" } else { h };
@@ -424,8 +458,11 @@ impl Uretici {
         let yol = onbellek_yolu(dizin, kategori, k.url);
         let eski = onbellek_oku(&yol);
         let deneme = (|| -> Result<BTreeSet<String>, String> {
-            let ham = crate::surumler::getir(t, k.url, KAYNAK_SINIRI)?;
-            let ham = String::from_utf8_lossy(&ham);
+            let ham = if k.bicim == Bicim::UsomApi {
+                usom_indir(t, k.url)?
+            } else {
+                String::from_utf8_lossy(&crate::surumler::getir(t, k.url, KAYNAK_SINIRI)?).into_owned()
+            };
             let ham = ham.trim_start_matches('\u{feff}');
             if html_mi(ham) {
                 return Err("liste yerine HTML sayfası döndü".into());

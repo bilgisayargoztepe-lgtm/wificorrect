@@ -203,6 +203,26 @@ fn liste_durumlar_sorunlu_ustte_ve_arama() {
     assert!(h.contains("Sağlam kafe") && !h.contains("Gecikmiş kafe"));
 }
 
+/// Çevrimiçi cihaz kırmızı yazılmaz, geciken yedek yanında ayrıca; sürüm günlük eşitlemeden değil son sağlık raporundan.
+#[test]
+fn musteri_basligi_cevrimici_ve_surum() {
+    let _k = Kayit::bas("test_yonetim", "test_musteri_basligi_cevrimici_ve_surum");
+    let k = kur();
+    let v = k.v();
+    let (n, _) = v.musteri_ekle("", None).unwrap();
+    let (cid, _) = v.cihaz_bagla(n, WG, SSH, "Kafe", "", "0.4.34").unwrap();
+    let baslik = |son_gun: &str| {
+        let d = json!({"zaman": "", "arsivler": {n.to_string(): {"tur": "cihaz", "son_gun": son_gun, "boyut": 1, "el_sikisma": 1_790_000_000i64 - 60}}});
+        std::fs::write(&k.app.durum_yolu, y::json_govde(&d)).unwrap();
+        s(&k.al(&format!("/m/{n}"))).split("<details class=\"bolum\"").next().unwrap().to_string()
+    };
+    let h = baslik("2026-09-20");
+    assert!(h.contains("Cihaz: <b>çevrimiçi</b></span>") && h.contains("Sürüm: <b>0.4.34</b>")); // rapor yok: eşitlemedeki sürüm
+    v.saglik_kaydet(cid, &json!({"surum": "0.4.35"})).unwrap();
+    let h = baslik("2026-09-01");
+    assert!(h.contains("Cihaz: <b>çevrimiçi</b> · <b class=\"kotu\">yedek gecikti</b></span>") && h.contains("Sürüm: <b>0.4.35</b>"));
+}
+
 #[test]
 fn liste_uyeligi_bitenler_gizli() {
     let _k = Kayit::bas("test_yonetim", "test_liste_uyeligi_bitenler_gizli");

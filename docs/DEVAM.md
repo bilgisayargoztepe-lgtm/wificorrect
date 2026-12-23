@@ -61,7 +61,7 @@ döndürmüyor (tünel ve API zaman aşımına düşüyordu; modemi yeniden baş
 taşınırsa bu satır silinmeli**, yoksa orada merkeze ulaşamaz.
 
 ## Dallar ve durum (2026-11-06)
-**`misafir-uyeligi` (2026-12-21, cihaz 0.4.31 + merkez; henüz kurulmadı):** misafirler telefon numarası ve parolayla üye olur, ikinci cihazında ad ve soyadını yeniden yazmadan
+**`misafir-uyeligi` (PR #50 birleşti; merkez 2026-12-21 22:14'ten beri canlıda, `*.giris` A kaydı eklendi; cihaz 0.4.31 henüz yayınlanmadı):** misafirler telefon numarası ve parolayla üye olur, ikinci cihazında ad ve soyadını yeniden yazmadan
 aynı üyelikle girer (her girişte parola + SMS kodu). Giriş formları `https://<ad>.giris.wificorrect.com`'dadır; ilk geçerli sertifikayla açılır, o güne kadar bugünkü giriş sayfası görünür.
 Panelde Kayıtlar → Üyeler. Tasarım `docs/superpowers/specs/2026-12-19-misafir-uyeligi-design.md`. **Yayın sırası:** (1) `*.giris` A kaydı → sunucunun genel adresi (kullanıcı,
 guzelhosting); (2) merkez kurulumu (kullanıcı, sudo); (3) test kanalı ve "Şimdi güncelle" (kullanıcı); (4) iPhone ve Android denemesi; (5) aydınlatma eki

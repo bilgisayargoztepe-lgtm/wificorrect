@@ -214,13 +214,14 @@ fi
 
 # ADIM 4: ikiliyi ve birimleri kur
 sed -i 's/\r$//' ./*.service ./*.timer ./*.path ./*.conf Caddyfile hotspot-arsiv-saklama "$SUNUCU_BETIGI"
-command -v caddy >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q caddy >/dev/null
-command -v fail2ban-client >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q fail2ban >/dev/null
-command -v curl >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q curl >/dev/null
+# </dev/null: apt terminal ayarına dokunmasın; sudo-rs altında (ssh -t, tee) duraklayıp kurulumu bekletmişti (2026-12-21)
+command -v caddy >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q caddy </dev/null >/dev/null
+command -v fail2ban-client >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q fail2ban </dev/null >/dev/null
+command -v curl >/dev/null || DEBIAN_FRONTEND=noninteractive apt-get install -y -q curl </dev/null >/dev/null
 # certbot: cihazların giriş sayfası sertifikaları (wc-sertifika). Kurulamazsa canlıda hiçbir şey değişmeden durulur. Paketin
 # kendi zamanlayıcısı gereksizdir (yenilemeyi cihaz ister); certbot sunucuda zaten varsa başkasınındır, ona dokunulmaz.
 if ! command -v certbot >/dev/null; then
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -q certbot >/dev/null \
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -q certbot </dev/null >/dev/null \
     || { echo "HATA: certbot kurulamadı; kurulum durdu (canlı merkez değişmedi)" >&2; GERI_TUZAK=0; [ -z "$GD" ] || rm -rf "$GD"; exit 1; }
   systemctl disable -q --now certbot.timer || true
 fi

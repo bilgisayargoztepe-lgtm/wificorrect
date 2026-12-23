@@ -89,6 +89,25 @@ def test_liste_durumlar_sorunlu_ustte_ve_arama():
         assert "Sağlam kafe" in s and "Gecikmiş kafe" not in s
 
 
+def test_musteri_basligi_cevrimici_ve_surum():
+    """Çevrimiçi cihaz kırmızı yazılmaz, geciken yedek yanında ayrıca; sürüm günlük eşitlemeden değil son sağlık raporundan."""
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        app, v, _, c, _ = kur(tmp)
+        n, _ = v.musteri_ekle("")
+        cid, _ = v.cihaz_bagla(n, WG, SSH, "Kafe", "", "0.4.34")
+
+        def baslik(son_gun):
+            with open(app.durum_yolu, "w", encoding="utf-8") as f:
+                json.dump({"zaman": "", "arsivler": {str(n): {"tur": "cihaz", "son_gun": son_gun, "boyut": 1,
+                                                             "el_sikisma": 1_790_000_000 - 60}}}, f)
+            return Y.al(app, f"/m/{n}", c)[2].decode().split('<details class="bolum"')[0]
+        h = baslik("2026-09-20")
+        assert "Cihaz: <b>çevrimiçi</b></span>" in h and "Sürüm: <b>0.4.34</b>" in h  # rapor yok: eşitlemedeki sürüm
+        v.saglik_kaydet(cid, {"surum": "0.4.35"})
+        h = baslik("2026-09-01")
+        assert 'Cihaz: <b>çevrimiçi</b> · <b class="kotu">yedek gecikti</b></span>' in h and "Sürüm: <b>0.4.35</b>" in h
+
+
 def test_liste_uyeligi_bitenler_gizli():
     """2026-10-26 kullanıcı: "4511643 müşteriler listesinden kaldır" → üyeliği biten müşteri listede varsayılan gizli (silinmez);
     "Göster" ile en altta, aramada her zaman çıkar; üyelik yeniden açılınca listeye döner."""

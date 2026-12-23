@@ -374,11 +374,11 @@ impl Yonetim {
         Ok(d.get("arsivler").and_then(Value::as_object).cloned().unwrap_or_default())
     }
 
-    /// Bir müşterinin liste satırı bilgileri: (cihaz metni, son gün metni, sorunlu mu).
-    fn ozet(&self, c: Option<&Cihaz>, d: &Value) -> (String, String, bool) {
+    /// Bir müşterinin liste satırı bilgileri: (cihaz metni, son gün metni, sorunlar). Sorun varsa satır listede üste çıkar.
+    fn ozet(&self, c: Option<&Cihaz>, d: &Value) -> (String, String, Vec<&'static str>) {
         let simdi = self.taban.simdi();
         let Some(c) = c else {
-            return ("cihaz yok".into(), e(veya_tire(tg_deger(d.get("son_gun")))), false);
+            return ("cihaz yok".into(), e(veya_tire(tg_deger(d.get("son_gun")))), Vec::new());
         };
         let el = d.get("el_sikisma").and_then(Value::as_f64).filter(|v| *v != 0.0);
         let es = raporlar::epoch(&c.son_eslesme).filter(|v| *v != 0.0).or_else(|| raporlar::epoch(&c.baglanma).filter(|v| *v != 0.0)).unwrap_or(0.0);
@@ -394,8 +394,19 @@ impl Yonetim {
         let sg = d.get("son_gun");
         let gecikti = saglik::yedek_gecikti(sg.and_then(Value::as_str), simdi);
         let son = e(veya_tire(tg_deger(sg))) + if gecikti { " <b class=\"kotu\">GECİKTİ</b>" } else { "" };
-        let sorunlu = gecikti || simdi - es > ESLESME_GECIKME_SN || c.durum == "serbest_birakiliyor";
-        (cihaz, son, sorunlu)
+        let sorunlar = [
+            (gecikti, "yedek gecikti"),
+            (simdi - es > ESLESME_GECIKME_SN, "eşitleme gecikti"),
+            (c.durum == "serbest_birakiliyor", "serbest bırakılıyor"),
+        ];
+        (cihaz, son, sorunlar.into_iter().filter(|(var, _)| *var).map(|(_, ad)| ad).collect())
+    }
+
+    /// Cihazda çalışan sürüm: 5 dakikalık sağlık raporundan; rapor yoksa günlük eşitlemedeki (güncellemeden sonra bir gün eski kalır).
+    fn cihaz_surumu(&self, c: Option<&Cihaz>) -> Sonuc<String> {
+        let s = self.saglik_kaydi(c)?;
+        let r = s.as_ref().and_then(|s| s.rapor.get("surum")).and_then(Value::as_str).filter(|v| !v.is_empty());
+        Ok(e_veya(r.unwrap_or_else(|| c.map(|c| c.surum.as_str()).unwrap_or(""))))
     }
 
     fn cihaz_adresi(&self, n: i64) -> Sonuc<Option<String>> {
@@ -865,9 +876,9 @@ impl Yonetim {
                 continue;
             }
             let d = durum.get(&n.to_string()).cloned().unwrap_or(Value::Null);
-            let (cihaz, son, sorunlu) = self.ozet(c, &d);
+            let (cihaz, son, sorunlar) = self.ozet(c, &d);
             let cihaz = e(&cihaz) + &kritik.get(&n).map(|l| l.iter().map(|t| format!(" <b class=\"kotu\">{}</b>", e(t))).collect::<String>()).unwrap_or_default(); // kritik sorun rozeti
-            let sorunlu = sorunlu || kritik.contains_key(&n);
+            let sorunlu = !sorunlar.is_empty() || kritik.contains_key(&n);
             let sayilar = self.taban.kayitlar.sayilar(&self.veri().arsivler(n)?).0;
             let yedi = gunler.iter().rev().map(|g| sayilar.get(g).map(py_str).unwrap_or_else(|| "—".into())).collect::<Vec<_>>().join(" ");
             let uyelik = if m.uyelik == "aktif" { "Aktif".to_string() } else { format!("Bitti {}", tarih_goster(&m.bitis.chars().take(10).collect::<String>(), false)) };
@@ -1142,12 +1153,16 @@ impl Yonetim {
             _ => "<b class=\"kotu\">Askıda</b>",
         };
         let uyelik_aktif = m.uyelik == "aktif";
-        let (durum, son, sorunlu) = self.ozet(c, &d);
-        let durum = if sorunlu { format!("<b class=\"kotu\">{}</b>", e(&durum)) } else { format!("<b>{}</b>", e(&durum)) };
-        let surum = match c {
-            Some(c) => e_veya(&c.surum),
-            None => "—".into(),
+        let (durum, son, sorunlar) = self.ozet(c, &d);
+        let durum = if durum == "çevrimiçi" {
+            // çevrimiçi cihaz kırmızı yazılmaz; sorunu varsa yanında ayrıca
+            "<b>çevrimiçi</b>".to_string() + &sorunlar.iter().map(|x| format!(" · <b class=\"kotu\">{x}</b>")).collect::<String>()
+        } else if sorunlar.is_empty() {
+            format!("<b>{}</b>", e(&durum))
+        } else {
+            format!("<b class=\"kotu\">{}</b>", e(&durum))
         };
+        let surum = self.cihaz_surumu(c)?;
 
         // üst kısım: her zaman görünür; ortak menü
         let panel = if self.cihaz_adresi(n)?.is_some() {

@@ -1,18 +1,25 @@
-# Devir notu — kaldığın yerden devam (2026-11-06)
+# Devir notu — kaldığın yerden devam (2026-12-23)
 
 Bu dosya, projeye yeni bir oturumda/hesapta devam eden ajan içindir. Önce bunu, sonra `CLAUDE.md`'deki belgeleri oku.
+
+## Güncel durum (2026-12-23) — aşağıdaki eski notlarla çelişirse bu bölüm geçerli
+- **Merkez VDS'te** (2026-12-22, Saga Network, Ubuntu 24.04, 77.105.4.82): `ssh wificorrect-vds` (root, yalnız anahtarla: `~/.ssh/wificorrect-vds`;
+  parolayla SSH kapalı, yedek yol sağlayıcının web konsolu). Sıfırdan kuruldu: eski veritabanı, tünel anahtarı ve arşiv taşınmadı. Sunucuda yalnız
+  wificorrect var. Güncelleme: `WFC_SSH_KEY=~/.ssh/wificorrect-vds bash scripts/sunucu/merkez-kur.sh root@77.105.4.82` (sudo parolası gerekmez;
+  canlıya kurmadan önce kullanıcı onayı). `merkez-kur.sh`'ye hedef verilmezse eski sunucuyu dener: hedefi her zaman yaz.
+- **Eski sunucu (gbservers, 192.168.1.109) merkez değil**, kullanıcı 2026-12-22'de kapattı. Diskinde eski 5651 arşivi duruyor: onaysız silinmez.
+- **Tek canlı cihaz Göztepe**: `ssh wificorrect`, 0.4.35, test kanalı, tünel 10.99.0.10. Fabrika ayarına dönüp yeni merkeze bağlandı; müşteri numarası
+  değişti (Yönetim'de). `/etc/hosts`'undaki eski merkez satırı silindi. İlk gece yedeği VDS'e ulaştı.
+- **Yayında:** merkez ve cihaz 0.4.35 (PR #56): misafir üyeliği, HTTPS giriş sayfası, turkuaz görünüm, Windows'ta giriş düzeltmesi, USOM'un yeni API'si.
+- **NetGSM** izinli IP'si yalnız 77.105.4.82. Tanıtım sitesi (kök ve www) Güzel Hosting'te; alt alanlar (panel, yonetim, api, vpn, cihaz, ap, giris) VDS'te.
+- **VDS yedeği yok** (kullanıcı kararı, yeniden önerilmez): sunucu kaybolursa müşteri kayıtları, tünel anahtarı ve arşiv gider.
+- **Bekleyen:** üyeliğin gerçek iPhone ve Android'de denenmesi; aydınlatma ekinin (`docs/uyelik-aydinlatma-taslagi.md`) avukat onayı (onaysız kararlı kanala
+  çıkmaz); gönderilecek her kutuda BIOS "Restore on AC Power Loss = Power On".
 
 ## Kullanıcıyla çalışma kuralları (zorunlu)
 - **Her zaman Türkçe** konuş. Kullanıcı kısa ve doğrudan yanıt ister; "devam edeyim mi" diye sık sorma, uygun varsayılanla ilerle.
 - Cihaz komutlarını **sen çalıştırırsın**: `ssh wificorrect` (root, anahtarla; cihaz 192.168.1.110, modem ağı).
-  Sunucu: `ssh -i ~/.ssh/gbserver gbserver@192.168.1.109` (sudo parolası **yalnızca kullanıcıda**; sudo gereken işleri
-  kullanıcıya terminalde çalıştırtırsın — cmd için: `"C:\Program Files\Git\bin\bash.exe" <betik>`). Claude'un terminal
-  panelindeki sudo istemini kullanıcı görmüyor: sudo'lu işi görünür bir PowerShell penceresinde başlat
-  (`Start-Process powershell -ArgumentList '-NoExit','-ExecutionPolicy','Bypass','-File','<betik.ps1>'`; betik repoya geçip
-  `& "C:\Program Files\Git\bin\bash.exe" scripts/sunucu/merkez-kur.sh` çalıştırır; satır içi `-Command` tırnakları bozuyor).
-- İkinci cihaz (Visavis, tünel 10.99.0.10) dükkân ağında değil; merkez üzerinden atlanır:
-  `ssh -o HostKeyAlias=192.168.1.115 -o ProxyCommand="ssh -i ~/.ssh/gbserver -W %h:%p gbserver@192.168.1.109" -i ~/.ssh/bocafe root@10.99.0.10`
-  (ana makine anahtarı dükkândaki ilk adresiyle kayıtlı).
+  Merkez: `ssh wificorrect-vds` (root, anahtarla; yukarıda "Güncel durum").
 - Yönetimde "Şimdi güncelle" gibi canlı cihazı etkileyen düğmelere kullanıcı basar (ajanın tıklaması izin denetimine takılıyor).
 - **Asla** parola, API anahtarı, belirteç girme/kullanma — kullanıcı sohbete yazsa bile. `openwrt/serverp` dosyasını okuma.
 - Gerçek SMS yalnızca kullanıcı açıkça onaylarsa. `/srv/5651` dosyalarını silme. Ağ/güvenlik duvarı değişikliği yalnızca
@@ -24,8 +31,8 @@ Bu dosya, projeye yeni bir oturumda/hesapta devam eden ajan içindir. Önce bunu
   aynı anda çalıştırma). Python testleri (`sh scripts/sunucu/merkez/tests/hepsi.sh python`) Python silinene kadar yalnızca CI'da kalır.
 - Merkez kurulumu: `scripts/sunucu/merkez-kur.sh [hedef] [--ikili DOSYA] [--yalniz-denetle] [--kuru]`. Şu anki HEAD'i kurar: ağaç temiz ve itilmiş,
   `test` iş akışı yeşil olmalı; CI yapıtını indirir, sha256 doğrular, sunucuda `kur.sh` çalıştırır (önce tutarlı veritabanı yedeği ve denetim,
-  Caddyfile doğrulanmadan kurulmaz; `/giris` 200 vermezse, adım hata verirse ya da kesilirse kendiliğinden önceki kuruluma döner). Kullanıcı çalıştırır
-  (sudo). `--yalniz-denetle` canlıya dokunmadan dener, `--kuru` sunucuya hiç bağlanmaz. Elle geri dönüş: `scripts/sunucu/merkez-geri-don.sh [hedef] [ZAMAN]`
+  Caddyfile doğrulanmadan kurulmaz; `/giris` 200 vermezse, adım hata verirse ya da kesilirse kendiliğinden önceki kuruluma döner). Ajan çalıştırır,
+  her kurulum kullanıcı onayıyla. `--yalniz-denetle` canlıya dokunmadan dener, `--kuru` sunucuya hiç bağlanmaz. Elle geri dönüş: `scripts/sunucu/merkez-geri-don.sh [hedef] [ZAMAN]`
   ya da checkout olmadan sunucuda `sudo bash /var/lib/wificorrect/geri-donus/kur.sh --geri-don [ZAMAN]`.
 
 ## Yeni bilgisayar kurulumu (2026-10-10'da başka PC'ye geçildi)
@@ -39,33 +46,23 @@ Bu dosya, projeye yeni bir oturumda/hesapta devam eden ajan içindir. Önce bunu
       User root
       IdentityFile ~/.ssh/bocafe
   ```
-  Anahtarlar: `~/.ssh/bocafe` (cihaz root) ve `~/.ssh/gbserver` (sunucu). Ya eski PC'den güvenli yolla kopyalanır ya da yeni
-  PC'de yeni anahtar üretilip açık anahtar cihazın `/root/.ssh/authorized_keys`'ine ve sunucuda
-  `gbserver`'ın `~/.ssh/authorized_keys`'ine eklenir.
-- Ağ: cihaz (192.168.1.110) ve sunucu (192.168.1.109) SSH'ı yalnızca dükkânın modem ağından. Dışarıdan çalışılıyorsa
-  WireGuard yönetici bağlantısı (`wificorrect-disaridan.conf`) açılır; o zaman cihaz `10.99.0.11`, sunucu `10.99.0.1`.
+  Anahtarlar: `~/.ssh/bocafe` (cihaz root) ve `~/.ssh/wificorrect-vds` (merkez). Ya eski PC'den güvenli yolla kopyalanır ya da yeni
+  PC'de yeni anahtar üretilip açık anahtar cihazın ve VDS'in `/root/.ssh/authorized_keys`'ine eklenir.
+- Ağ: cihazın (192.168.1.110) SSH'ı yalnızca dükkânın modem ağından; merkeze her yerden, anahtarla bağlanılır.
 
 ## Ürün özeti
 WifiCorrect: işletmelere yıllık abonelikle satılan 5651 uyumlu, SMS (NetGSM) doğrulamalı misafir internet cihazı.
 Cihaz: Debian 13 + Rust ikilisi `wificorrect` (`src/`). Merkez: Rust (`merkez/`, ikili `wificorrect-merkez`; Python hâli `scripts/sunucu/merkez/*.py` silinene kadar duruyor), Caddy 2.6.2 arkasında,
 `yonetim.wificorrect.com` (hizmet sağlayıcı), `panel.wificorrect.com` (müşteri), `api.wificorrect.com` (cihazlar),
-`cihaz.wificorrect.com` (cihaz paneline geçit), `ap.wificorrect.com` (AP arayüzü). Cihaz ↔ merkez WireGuard (10.99.0.0/24;
-merkez .1, Visavis .10, Göztepe .11).
-Canlı müşteriler: **Göztepe Bilgisayar = 1537344** (cihaz 192.168.1.110, test kanalı) ve **Visavis** (tünel 10.99.0.10,
-kararlı kanal; numarası yönetimde; aşağıda "Visavis").
-**Visavis artık yok (kullanıcı 2026-12-19: "visavis yok artık o sadece denemeydi"):** tek canlı cihaz Göztepe. Tünelinin kapalı olması
-beklenen durumdur; aşağıdaki Visavis notları yalnızca geçmiş kaydıdır.
-**Göztepe merkeze iç adresten gider (2026-12-19):** cihaz merkezle aynı modemin arkasında ve modem cihazdan dış adrese giden isteği içeri
-döndürmüyor (tünel ve API zaman aşımına düşüyordu; modemi yeniden başlatmak düzeltmedi). Kullanıcı onayıyla cihazın `/etc/hosts`'una
-`192.168.1.109 api.wificorrect.com vpn.wificorrect.com` eklendi (yedek: `/etc/hosts.yedek-20261219-164624`). **Cihaz başka bir yere
-taşınırsa bu satır silinmeli**, yoksa orada merkeze ulaşamaz.
+`cihaz.wificorrect.com` (cihaz paneline geçit), `ap.wificorrect.com` (AP arayüzü), `<ad>.giris.wificorrect.com` (misafir girişi).
+Cihaz ↔ merkez WireGuard (10.99.0.0/24; merkez .1).
+Canlı cihaz yalnız Göztepe Bilgisayar. Visavis denemeydi, artık yok (kullanıcı 2026-12-19); aşağıdaki Visavis notları geçmiş kaydıdır.
 
-## Dallar ve durum (2026-11-06)
-**`misafir-uyeligi` (PR #50 birleşti; merkez 2026-12-21 22:14'ten beri canlıda, `*.giris` A kaydı eklendi; cihaz 0.4.31 henüz yayınlanmadı):** misafirler telefon numarası ve parolayla üye olur, ikinci cihazında ad ve soyadını yeniden yazmadan
+## Geçmiş: dallar ve sürümler
+Bu bölüm eski kayıttır; sunucu adresleri, müşteri numaraları ve kurulu sürümler o günkü hâldir.
+**Misafir üyeliği (PR #50, merkez ve cihaz 0.4.31'den beri canlıda):** misafirler telefon numarası ve parolayla üye olur, ikinci cihazında ad ve soyadını yeniden yazmadan
 aynı üyelikle girer (her girişte parola + SMS kodu). Giriş formları `https://<ad>.giris.wificorrect.com`'dadır; ilk geçerli sertifikayla açılır, o güne kadar bugünkü giriş sayfası görünür.
-Panelde Kayıtlar → Üyeler. Tasarım `docs/superpowers/specs/2026-12-19-misafir-uyeligi-design.md`. **Yayın sırası:** (1) `*.giris` A kaydı → sunucunun genel adresi (kullanıcı,
-guzelhosting); (2) merkez kurulumu (kullanıcı, sudo); (3) test kanalı ve "Şimdi güncelle" (kullanıcı); (4) iPhone ve Android denemesi; (5) aydınlatma eki
-(`docs/uyelik-aydinlatma-taslagi.md`) avukatça onaylanmadan müşteri kanalına çıkmaz. Ayrıntı KURULUM_GUNLUGU "Misafir üyeliği".
+Panelde Kayıtlar → Üyeler. Tasarım `docs/superpowers/specs/2026-12-19-misafir-uyeligi-design.md`. Müşteri kanalına çıkmadan önce kalanlar yukarıda "Bekleyen"de. Ayrıntı KURULUM_GUNLUGU "Misafir üyeliği".
 
 Repo `bilgisayargoztepe-lgtm/wificorrect` (avsharbeyi'den devredildi). Her şey **`main`**'de (PR #3–#47 birleşti; #2 kapatıldı).
 **İki cihaz da 0.4.29** (2026-11-06 bakıldı).
@@ -304,7 +301,7 @@ Müşteri paneli menüsünde "Raporlar" (önce haftalar, sonra aylar), yönetimd
 (kişisel veri yok). Engellenenler bölümü yok (kayıtta engel işareti yok), yazdır düğmesi yok (JS yok; Ctrl+P notu + print CSS).
 Kurulum: `merkez-kur.sh` (kullanıcı, sudo), sonra hemen görmek için `sudo systemctl start wc-istatistik` (ilk çalıştırma
 bütün arşiv günlerini bir kez hash'ler).
-**Merkez yedeği YOK (2026-10-15 tespiti):** merkez.db, WireGuard sunucu anahtarı/kayıt listesi ve arşivler yalnızca
+**Merkez yedeği YOK (2026-10-15 tespiti; VDS'te de yok, kullanıcı kararı):** (eski sunucudaki hâliyle) merkez.db, WireGuard sunucu anahtarı/kayıt listesi ve arşivler yalnızca
 gbservers diskinde; `tasi-paketle` yalnızca sunucu çalışırken işe yarar. **Kullanıcı kararı (2026-10-19): "yedekler önemli
 değil"** — gece yedeği yapılmayacak. Bilinen sonucu: merkez.db ve WireGuard sunucu anahtarı kaybolursa yeni merkez cihazları
 tanımaz, tüneller kurulamaz, her cihaz yeniden bağlanmalı (tünel olmadığı için büyük ihtimalle yerinde). Cihazlar kendini

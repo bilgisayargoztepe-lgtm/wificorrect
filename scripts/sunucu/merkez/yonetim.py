@@ -228,10 +228,10 @@ class Yonetim(web.Taban):
         return a if isinstance(a, dict) else {}
 
     def _ozet(self, m, c, d):
-        """Bir müşterinin liste satırı bilgileri: (cihaz metni, son gün metni, sorunlu mu)."""
+        """Bir müşterinin liste satırı bilgileri: (cihaz metni, son gün metni, sorunlar). Sorun varsa satır listede üste çıkar."""
         simdi = self.saat()
         if c is None:
-            return "cihaz yok", e(common.tarih_goster(d.get("son_gun")) or "—"), False
+            return "cihaz yok", e(common.tarih_goster(d.get("son_gun")) or "—"), []
         el = d.get("el_sikisma")
         es = _epoch(c["son_eslesme"]) or _epoch(c["baglanma"]) or 0
         if c["durum"] == "serbest_birakiliyor":
@@ -243,8 +243,17 @@ class Yonetim(web.Taban):
         sg = d.get("son_gun")
         gecikti = yedek_gecikti(sg, simdi)
         son = e(common.tarih_goster(sg) or "—") + (' <b class="kotu">GECİKTİ</b>' if gecikti else "")
-        sorunlu = gecikti or simdi - es > ESLESME_GECIKME_SN or c["durum"] == "serbest_birakiliyor"
-        return cihaz, son, sorunlu
+        sorunlar = [ad for var, ad in ((gecikti, "yedek gecikti"), (simdi - es > ESLESME_GECIKME_SN, "eşitleme gecikti"),
+                                       (c["durum"] == "serbest_birakiliyor", "serbest bırakılıyor")) if var]
+        return cihaz, son, sorunlar
+
+    def _cihaz_surumu(self, c):
+        """Cihazda çalışan sürüm: 5 dakikalık sağlık raporundan; rapor yoksa günlük eşitlemedeki (güncellemeden sonra bir gün eski kalır)."""
+        if c is None:
+            return "—"
+        r = (self.veri.saglik(c["id"]) or {}).get("rapor")
+        s = r.get("surum") if isinstance(r, dict) else None
+        return e((s if isinstance(s, str) else "") or c["surum"] or "—")
 
     # --- sayfalar ---
     def sayfalar(self, ot, token, yontem, yol, sorgu, form, ip):
@@ -378,9 +387,9 @@ class Yonetim(web.Taban):
             tur = isletme_turu(c)
             if q and q not in str(n) and q not in detay.tr_kucuk(ad) and q not in detay.tr_kucuk(m["not_"]):
                 continue
-            cihaz, son, sorunlu = self._ozet(m, c, durum.get(str(n), {}))
+            cihaz, son, sorunlar = self._ozet(m, c, durum.get(str(n), {}))
             cihaz = e(cihaz) + "".join(f' <b class="kotu">{e(t)}</b>' for t in kritik.get(n, []))  # kritik sorun rozeti
-            sorunlu = sorunlu or n in kritik
+            sorunlu = bool(sorunlar) or n in kritik
             sayilar = self.kayitlar.sayilar(self.veri.arsivler(n))[0]
             yedi = " ".join(str(sayilar.get(g, "—")) for g in reversed(gunler))
             uyelik = "Aktif" if m["uyelik"] == "aktif" else f"Bitti {common.tarih_goster(m['bitis'][:10])}"
@@ -634,9 +643,12 @@ class Yonetim(web.Taban):
         bitis = e(common.tarih_goster(lbitis) or "—")
         lisans_metni = {"aktif": "<b>Aktif</b>", "bitti": '<b class="kotu">Süresi doldu</b>', "askida": '<b class="kotu">Askıda</b>'}[ldurum]
         uyelik_aktif = m["uyelik"] == "aktif"
-        durum, son, sorunlu = self._ozet(m, c, d)
-        durum = f'<b class="kotu">{e(durum)}</b>' if sorunlu else f"<b>{e(durum)}</b>"
-        surum = e(c["surum"] or "—") if c is not None else "—"
+        durum, son, sorunlar = self._ozet(m, c, d)
+        if durum == "çevrimiçi":  # çevrimiçi cihaz kırmızı yazılmaz; sorunu varsa yanında ayrıca
+            durum = "<b>çevrimiçi</b>" + "".join(f' · <b class="kotu">{x}</b>' for x in sorunlar)
+        else:
+            durum = f'<b class="kotu">{e(durum)}</b>' if sorunlar else f"<b>{e(durum)}</b>"
+        surum = self._cihaz_surumu(c)
 
         # üst kısım: her zaman görünür; ortak menü
         if self._cihaz_adresi(n):
